@@ -43,6 +43,10 @@ def warm_runtime() -> None:
         _warm_runtime_locked()
 
 
+def runtime_is_warm() -> bool:
+    return _WARMED
+
+
 def _cache_put(key: str, resp: dict[str, Any]) -> None:
     if str(resp.get("status")) != Status.OK.value:
         return

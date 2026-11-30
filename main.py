@@ -96,13 +96,19 @@ def _set_warm_error(message: str | None, state: dict | None = None) -> None:
 def _ensure_v2_runtime_warm() -> None:
     if not AURIX_V2 or _CORE_WARM_DONE.is_set():
         return
+    from aurix.pipeline import runtime_is_warm
+
+    if runtime_is_warm():
+        _set_warm_error(None)
+        _CORE_WARM_DONE.set()
+        return
     _, future = _start_v2_runtime_warm()
     if not future.done():
         return
     try:
         future.result()
     except Exception as exc:  # noqa: BLE001
-        log.exception("v2 startup warm failed")
+        logging.getLogger(__name__).exception("v2 startup warm failed")
         _set_warm_error(f"{type(exc).__name__}: {exc}")
     else:
         _set_warm_error(None)
@@ -890,7 +896,7 @@ def _poll_pipeline_job(job: dict, *, on_progress: object | None = None) -> dict 
     fut = job.get("future")
     if ui_q is not None:
         # Non-blocking drain (get_nowait); brief yield when still running.
-        events = drain_for(ui_q, timeout_ms=50) if not (fut and fut.done()) else drain_all(ui_q)
+        events = drain_for(ui_q, timeout_ms=10) if not (fut and fut.done()) else drain_all(ui_q)
         for ev in events:
             if ev.get("kind") == "progress":
                 label = USER_PROGRESS_LABELS.get(str(ev.get("stage") or ""))
@@ -1085,7 +1091,7 @@ def _render_backend_status() -> None:
         st.rerun(scope="app")
 
 
-@st.fragment(run_every=0.5)
+@st.fragment(run_every=0.15)
 def _render_active_pipeline_job(pending_q: str) -> None:
     from progress_ui import (
         STAGE_CONNECTING,
@@ -1201,8 +1207,12 @@ st.markdown(
     "### AURIX — Unified Retrieval & Intelligence",
 )
 
-# The legacy backend retains its background warm path. V2 is synchronously warmed
-# through the process-wide cache before the first question can be submitted.
+if prompt := st.chat_input("Ask about your data…", key="aurix_chat_input"):
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    if AURIX_V2 and _CORE_WARM_DONE.is_set() and not _WARM_STATE.get("error"):
+        _ensure_pipeline_job(prompt)
+
+# The legacy backend retains its background warm path. V2 shares process-wide warm state.
 if not AURIX_V2:
     _start_background_core_warm(_cache_tok)
 
@@ -1243,8 +1253,3 @@ if pending_q and not _assistant_reply_exists_for(pending_q):
             "I encountered an unexpected issue while processing this. Please try again."
         )
         st.stop()
-
-if prompt := st.chat_input("Ask about your data…", key="aurix_chat_input"):
-    # Instant UI only — single worker starts on pending path after warm is ready.
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    st.rerun()

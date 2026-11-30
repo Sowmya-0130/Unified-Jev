@@ -22,8 +22,8 @@ def test_main_always_warm_source_guards():
     assert "worker waiting for eager warm" in text
     assert "worker using warm core" in text
     assert 'trace_stdout("warming core/catalog…")' not in text
-    # Single job start: chat_input must not call _ensure_pipeline_job.
-    chat_i = text.index('st.chat_input("Ask about your data…"')
-    chat_chunk = text[chat_i : chat_i + 500]
-    assert "_ensure_pipeline_job" not in chat_chunk
-    assert "st.session_state.messages.append" in chat_chunk
+    prompt_start = text.index('if prompt := st.chat_input("Ask about your data…"')
+    prompt_end = text.index("_last_user_q =", prompt_start)
+    prompt_block = text[prompt_start:prompt_end]
+    assert "_ensure_pipeline_job(prompt)" in prompt_block
+    assert "st.session_state.messages.append" in prompt_block
