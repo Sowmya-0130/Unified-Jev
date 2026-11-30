@@ -8,6 +8,18 @@ import time
 _log = logging.getLogger("aurix.catalog_runtime")
 _bg_started = False
 _bg_lock = threading.Lock()
+_bootstrap_lock = threading.Lock()
+_bootstrap_done = False
+
+
+def catalog_is_warm() -> bool:
+    try:
+        from sql_catalog import get_catalog_readonly
+
+        cat = get_catalog_readonly()
+        return bool(cat and cat.tables)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def ensure_catalog_warm(*, force: bool = False) -> None:
@@ -37,6 +49,13 @@ def start_background_catalog_refresh() -> None:
     threading.Thread(target=_loop, daemon=True, name="catalog-refresh").start()
 
 
-def bootstrap_catalog() -> None:
-    ensure_catalog_warm(force=False)
-    start_background_catalog_refresh()
+def bootstrap_catalog(*, force: bool = False) -> None:
+    """Idempotent warm: skip ODBC when catalog already loaded (unless force)."""
+    global _bootstrap_done
+    with _bootstrap_lock:
+        if _bootstrap_done and not force and catalog_is_warm():
+            start_background_catalog_refresh()
+            return
+        ensure_catalog_warm(force=force)
+        _bootstrap_done = catalog_is_warm()
+        start_background_catalog_refresh()

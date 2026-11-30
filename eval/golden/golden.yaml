@@ -1,0 +1,883 @@
+version: 2
+generated_at: '2026-11-30T12:02:30.637795+00:00'
+note: STEP C golden; natural-language questions; currency from descriptions.yaml (unknown→NEEDS_REVIEW);
+  AVG uses CAST decimal; TRY_CAST drop counts recorded.
+counts:
+  scalar: 15
+  breakdown: 10
+  time: 5
+  ambiguous: 5
+  docs_or_oos: 7
+  edge: 3
+  extras_both_join_pct_followup_hinglish: 6
+  total: 51
+items:
+- id: S01
+  kind: scalar
+  question: How many healthcare records are there?
+  dataset: healthcare
+  sql: SELECT COUNT(*) AS n FROM [dbo].[HealthcareData]
+  expected: 55500
+  expected_display: 55500 rows
+  used: dbo.HealthcareData (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S02
+  kind: scalar
+  question: What was the total delivered quantity for Mars?
+  dataset: mars_sales
+  sql: SELECT SUM(Delivered_Qty) AS total_delivered_qty FROM [mars].[Mars_Sales_Data]
+  expected: 356131
+  expected_display: 356131 units
+  used: mars.Mars_Sales_Data.Delivered_Qty
+  filters: none; NULLs excluded from SUM
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S03
+  kind: scalar
+  question: What were Mars total sales?
+  dataset: mars_sales
+  sql: SELECT SUM(Total_Sales_Value) AS total_sales_value FROM [mars].[Mars_Sales_Data]
+  expected: 29683637.68
+  expected_display: 29683637.68 NEEDS_REVIEW (currency unknown in descriptions.yaml)
+  used: mars.Mars_Sales_Data.Total_Sales_Value
+  filters: none; NULLs excluded; dual SUM=SUM(GROUP BY Store)
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30
+- id: S04
+  kind: scalar
+  question: How many products are in the retail catalog?
+  dataset: retail_store
+  sql: SELECT COUNT(*) AS n FROM [retail].[Products]
+  expected: 1000
+  expected_display: 1000 products
+  used: retail.Products (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S05
+  kind: scalar
+  question: What is the total stock across retail products?
+  dataset: retail_store
+  sql: SELECT SUM(stock_quantity) AS total_stock FROM [retail].[Products]
+  expected: 250664
+  expected_display: 250664 units
+  used: retail.Products.stock_quantity
+  filters: none; NULLs excluded from SUM
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S06
+  kind: scalar
+  question: How many orders are in Unified email?
+  dataset: unified_email
+  sql: SELECT COUNT(*) AS n FROM [Unified_email].[orders]
+  expected: 200
+  expected_display: 200 orders
+  used: Unified_email.orders (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S07
+  kind: scalar
+  question: What is the total order amount in Unified email?
+  dataset: unified_email
+  sql: SELECT SUM(TRY_CAST(Total_Amount AS float)) AS total_amount FROM [Unified_email].[orders]
+  expected: 56858.36
+  expected_display: 56858.36 NEEDS_REVIEW (currency unknown in descriptions.yaml)
+  used: Unified_email.orders.Total_Amount
+  filters: TRY_CAST→float; dropped_rows=0 (n_all=200, null_or_fail=0)
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30
+  try_cast_dropped_rows: 0
+- id: S08
+  kind: scalar
+  question: How many Dupont orders are there?
+  dataset: dupont_email
+  sql: SELECT COUNT(*) AS n FROM [dupoint_email_data].[Orders]
+  expected: 20
+  expected_display: 20 orders
+  used: dupoint_email_data.Orders (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S09
+  kind: scalar
+  question: What is the total quantity left in Intellitag customer stock?
+  dataset: intellitag
+  sql: SELECT SUM(TRY_CAST([Quantity Left] AS float)) AS total_qty_left FROM [Intellitag_data].[Customer_stock]
+  expected: 1630.0
+  expected_display: 1630 units
+  used: Intellitag_data.Customer_stock.[Quantity Left]
+  filters: TRY_CAST→float; dropped_rows=0 (n_all=18, null_or_fail=0); dual SUM=SUM(GROUP
+    BY Category)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+  try_cast_dropped_rows: 0
+- id: S10
+  kind: scalar
+  question: How many ASE clients are there?
+  dataset: ase_commercial
+  sql: SELECT COUNT(*) AS n FROM [ase].[clients]
+  expected: 12
+  expected_display: 12 clients
+  used: ase.clients (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S11
+  kind: scalar
+  question: What is ASE total recognized revenue?
+  dataset: ase_commercial
+  sql: SELECT SUM(recognized_revenue_inr) AS total_recognized_revenue_inr FROM [ase].[client_revenue_monthly]
+  expected: 2724931650
+  expected_display: 2724931650.00 INR
+  used: ase.client_revenue_monthly.recognized_revenue_inr
+  filters: none; NULLs excluded; dual SUM=SUM(GROUP BY department_name)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S12
+  kind: scalar
+  question: How many employees are on the roster?
+  dataset: hr_employees
+  sql: SELECT COUNT(*) AS n FROM [dbo].[employees]
+  expected: 100
+  expected_display: 100 employees
+  used: dbo.employees (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S13
+  kind: scalar
+  question: What is the average employee salary?
+  dataset: hr_employees
+  sql: SELECT AVG(CAST(salary AS decimal(18,4))) AS avg_salary FROM [dbo].[employees]
+  expected: 108770.0
+  expected_display: 108770.00 NEEDS_REVIEW (currency unknown in descriptions.yaml)
+  used: dbo.employees.salary
+  filters: CAST→decimal(18,4) before AVG; dual AVG=SUM/COUNT; nulls=0
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30
+- id: S14
+  kind: scalar
+  question: How many flights are scheduled?
+  dataset: flights
+  sql: SELECT COUNT(*) AS n FROM [dbo].[flights]
+  expected: 29
+  expected_display: 29 flights
+  used: dbo.flights (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: S15
+  kind: scalar
+  question: How many UBO entities are there?
+  dataset: ubo_ownership
+  sql: SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]
+  expected: 32
+  expected_display: 32 entities
+  used: dbo.ubo_entities (COUNT *)
+  filters: none
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B01
+  kind: breakdown
+  question: Which stores have the highest Mars sales?
+  dataset: mars_sales
+  sql: SELECT TOP (5) Store_Name, SUM(Total_Sales_Value) AS sales FROM [mars].[Mars_Sales_Data]
+    GROUP BY Store_Name ORDER BY sales DESC
+  expected:
+  - Store_Name: More Supermarket
+    sales: 15076496.58
+  - Store_Name: Urban Grocery
+    sales: 14607141.1
+  expected_display: More Supermarket=15076496.58 NEEDS_REVIEW (currency unknown in
+    descriptions.yaml); Urban Grocery=14607141.10 NEEDS_REVIEW (currency unknown in
+    descriptions.yaml) (2 stores)
+  used: mars.Mars_Sales_Data.Store_Name, Total_Sales_Value
+  filters: GROUP BY Store_Name ORDER BY SUM DESC
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B02
+  kind: breakdown
+  question: What are the top 5 retail products by stock?
+  dataset: retail_store
+  sql: SELECT TOP (5) product_name, stock_quantity FROM [retail].[Products] ORDER
+    BY stock_quantity DESC, product_name
+  expected:
+  - product_name: Samsung Galaxy Book3
+    stock_quantity: 675
+  - product_name: Under Armour Track Pants
+    stock_quantity: 500
+  - product_name: Wilson Pro Staff Racket
+    stock_quantity: 500
+  - product_name: The Great Gatsby
+    stock_quantity: 499
+  - product_name: Nike Dri-FIT Shirt
+    stock_quantity: 498
+  expected_display: Samsung Galaxy Book3=675 units; Under Armour Track Pants=500 units;
+    Wilson Pro Staff Racket=500 units; The Great Gatsby=499 units; Nike Dri-FIT Shirt=498
+    units
+  used: retail.Products.product_name, stock_quantity
+  filters: TOP 5 ORDER BY stock_quantity DESC, product_name
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B03
+  kind: breakdown
+  question: How many ASE revenue rows are there per department?
+  dataset: ase_commercial
+  sql: SELECT department_name, COUNT(*) AS n FROM [ase].[client_revenue_monthly] GROUP
+    BY department_name ORDER BY n DESC
+  expected:
+  - department_name: Platform Engineering
+    n: 120
+  - department_name: Business Operations
+    n: 117
+  - department_name: AI Engineering
+    n: 107
+  - department_name: Data Engineering
+    n: 88
+  - department_name: Data Science
+    n: 87
+  expected_display: Platform Engineering=120; Business Operations=117; AI Engineering=107;
+    Data Engineering=88; Data Science=87
+  used: ase.client_revenue_monthly.department_name
+  filters: GROUP BY department_name; sum(n)=COUNT(*)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B04
+  kind: breakdown
+  question: How many employees are in each department?
+  dataset: hr_employees
+  sql: SELECT department, COUNT(*) AS n FROM [dbo].[employees] GROUP BY department
+    ORDER BY n DESC
+  expected:
+  - department: Engineering
+    n: 20
+  - department: Marketing
+    n: 16
+  - department: Sales
+    n: 15
+  - department: Security
+    n: 15
+  - department: HR
+    n: 14
+  - department: IT
+    n: 7
+  - department: Management
+    n: 7
+  - department: Operations
+    n: 6
+  expected_display: Engineering=20; Marketing=16; Sales=15; Security=15; HR=14; IT=7;
+    Management=7; Operations=6
+  used: dbo.employees.department
+  filters: GROUP BY department; sum(n)=100
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B05
+  kind: breakdown
+  question: Which Dupont products sold the most units?
+  dataset: dupont_email
+  sql: SELECT TOP (5) Product_Name, SUM(Quantity) AS qty FROM [dupoint_email_data].[Orders]
+    GROUP BY Product_Name ORDER BY qty DESC
+  expected:
+  - Product_Name: Tyvek Protective Suit
+    qty: 162
+  - Product_Name: Kevlar Gloves
+    qty: 140
+  - Product_Name: Chemical Resistant Boots
+    qty: 120
+  - Product_Name: N95 Respirator Mask
+    qty: 79
+  - Product_Name: Corian Solid Surface
+    qty: 76
+  expected_display: Tyvek Protective Suit=162 units; Kevlar Gloves=140 units; Chemical
+    Resistant Boots=120 units; N95 Respirator Mask=79 units; Corian Solid Surface=76
+    units
+  used: dupoint_email_data.Orders.Product_Name, Quantity
+  filters: TOP 5 by SUM(Quantity)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B06
+  kind: breakdown
+  question: How much Intellitag customer stock is left by category?
+  dataset: intellitag
+  sql: SELECT Category, SUM(TRY_CAST([Quantity Left] AS float)) AS qty_left FROM [Intellitag_data].[Customer_stock]
+    GROUP BY Category ORDER BY qty_left DESC
+  expected:
+  - Category: Speakers
+    qty_left: 250.0
+  - Category: Audio Devices
+    qty_left: 240.0
+  - Category: Computer Accessories
+    qty_left: 230.0
+  - Category: Mobile Accessories
+    qty_left: 215.0
+  - Category: Cameras & Camcorders
+    qty_left: 210.0
+  - Category: Smart Home Devices
+    qty_left: 190.0
+  - Category: Drones & Robotics
+    qty_left: 85.0
+  - Category: Monitors
+    qty_left: 80.0
+  - Category: Storage Devices
+    qty_left: 70.0
+  - Category: Home Automation
+    qty_left: 60.0
+  expected_display: Speakers=250; Audio Devices=240; Computer Accessories=230; Mobile
+    Accessories=215; Cameras & Camcorders=210; Smart Home Devices=190; Drones & Robotics=85;
+    Monitors=80; Storage Devices=70; Home Automation=60 units
+  used: Intellitag_data.Customer_stock.Category, [Quantity Left]
+  filters: GROUP BY Category; TRY_CAST; dropped_rows=0; group sum=1630
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B07
+  kind: breakdown
+  question: How many flights does each airline have?
+  dataset: flights
+  sql: SELECT airline, COUNT(*) AS n FROM [dbo].[flights] GROUP BY airline ORDER BY
+    n DESC
+  expected:
+  - airline: Air India
+    n: 13
+  - airline: IndiGo
+    n: 13
+  - airline: Vistara
+    n: 3
+  expected_display: Air India=13; IndiGo=13; Vistara=3 flights
+  used: dbo.flights.airline
+  filters: GROUP BY airline; sum=29
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B08
+  kind: breakdown
+  question: Which food products have the most reviews?
+  dataset: food_reviews
+  sql: SELECT TOP (5) ProductId, COUNT(*) AS n_reviews, AVG(CAST(Score AS decimal(18,4)))
+    AS avg_score FROM [test_vectorSupport].[FoodReviews] GROUP BY ProductId ORDER
+    BY n_reviews DESC, ProductId
+  expected:
+  - ProductId: B003VXFK44
+    n_reviews: 455
+    avg_score: 3.934065
+  - ProductId: B006N3IG4K
+    n_reviews: 455
+    avg_score: 3.934065
+  - ProductId: B001LG945O
+    n_reviews: 347
+    avg_score: 3.504322
+  - ProductId: B005K4Q1VI
+    n_reviews: 324
+    avg_score: 3.959876
+  - ProductId: B001RVFDOO
+    n_reviews: 305
+    avg_score: 4.419672
+  expected_display: B003VXFK44=455 reviews (avg 3.93); B006N3IG4K=455 (3.93); B001LG945O=347
+    (3.50); B005K4Q1VI=324 (3.96); B001RVFDOO=305 (4.42)
+  used: test_vectorSupport.FoodReviews.ProductId, Score
+  filters: TOP 5 by COUNT(*); AVG(CAST Score AS decimal)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B09
+  kind: breakdown
+  question: What are the top Power BI operations by event count?
+  dataset: powerbi_audit
+  sql: SELECT TOP (5) [Activity] AS operation, COUNT(*) AS n FROM [powerbi_audit].[PowerBIActivityLogs]
+    GROUP BY [Activity] ORDER BY n DESC
+  expected:
+  - operation: GetGoal
+    n: 650
+  - operation: ExportActivityEvents
+    n: 276
+  - operation: ReadArtifact
+    n: 113
+  - operation: ViewReport
+    n: 102
+  - operation: QueryAISkillDeploymentEndpoint
+    n: 102
+  expected_display: GetGoal=650; ExportActivityEvents=276; ReadArtifact=113; ViewReport=102;
+    QueryAISkillDeploymentEndpoint=102 events
+  used: powerbi_audit.PowerBIActivityLogs.Operation
+  filters: TOP 5 by COUNT(*)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: B10
+  kind: breakdown
+  question: How are UBO ownership edges split by control type?
+  dataset: ubo_ownership
+  sql: SELECT control_type, COUNT(*) AS n FROM [dbo].[ubo_ownership_relationships]
+    GROUP BY control_type ORDER BY n DESC
+  expected: see review (32 edges; Equity ownership=14 dominant)
+  expected_display: Equity ownership=14 edges; Shareholder=3; others≤2 each (sum=32)
+  used: dbo.ubo_ownership_relationships.control_type
+  filters: GROUP BY control_type; sum(n)=32
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: T01
+  kind: time
+  question: What is the date range of Mars sales?
+  dataset: mars_sales
+  sql: SELECT MIN([Date]) AS min_date, MAX([Date]) AS max_date FROM [mars].[Mars_Sales_Data]
+  expected:
+    min_date: '2025-10-01'
+    max_date: '2026-03-29'
+  expected_display: min_date=2025-10-01; max_date=2026-03-29
+  used: mars.Mars_Sales_Data.Date
+  filters: MIN/MAX over all rows
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: T02
+  kind: time
+  question: How many Mars sales rows are there for October 2025?
+  dataset: mars_sales
+  sql: SELECT COUNT(*) AS n FROM [mars].[Mars_Sales_Data] WHERE [Date] >= '2025-10-01'
+    AND [Date] < '2025-11-01'
+  expected: 572
+  expected_display: 572 rows
+  used: mars.Mars_Sales_Data.Date
+  filters: Date>=2025-10-01 AND Date<2025-11-01
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: T03
+  kind: time
+  question: How many employees joined in 2020?
+  dataset: hr_employees
+  sql: SELECT COUNT(*) AS n FROM [dbo].[employees] WHERE YEAR(join_date) = 2020
+  expected: 18
+  expected_display: 18 employees
+  used: dbo.employees.join_date
+  filters: year 2020
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: T04
+  kind: time
+  question: How many flights are on 3 September 2026?
+  dataset: flights
+  sql: SELECT COUNT(*) AS n FROM [dbo].[flights] WHERE flight_date = '2026-09-03'
+  expected: 26
+  expected_display: 26 flights
+  used: dbo.flights.flight_date
+  filters: flight_date=2026-09-03
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: T05
+  kind: time
+  question: How many Unified email orders were placed in January 2025?
+  dataset: unified_email
+  sql: SELECT COUNT(*) AS n FROM [Unified_email].[orders] WHERE TRY_CAST(Order_Date
+    AS date) >= '2025-01-01' AND TRY_CAST(Order_Date AS date) < '2025-02-01'
+  expected: 69
+  expected_display: 69 orders
+  used: Unified_email.orders.Order_Date
+  filters: text-stored dates; TRY_CAST AS date; month=2025-01; parseable=200/200;
+    unparseable=0
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: A01
+  kind: ambiguous
+  question: What is the total stock?
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: [1] Retail store & procurement (retail_store) · retail.Products.stock_quantity
+    · units · Current inventory count for the product (guess — verify) · ~1000 rows
+    || [2] FMCG demo (fmcg) · FMCG_data.Product_info.Stock_Quantity · units · Number
+    of units currently in stock for the product (guess — verify) · ~21 rows || [3]
+    Intellitag electronics distribution (intellitag) · Intellitag_data.Customer_stock.Quantity
+    Left · units · Number of items currently left in stock for this product (guess
+    — verify) · ~18 rows || [4] Dupont email commerce (dupont_email) · dupoint_email_data.Customer_stock.Quantity
+    Left · units · Count of items currently remaining in stock for the product. (guess
+    — verify) · ~17 rows || [5] Mars / shelf sales (mars_sales) · mars.Mars_Sales_Data.Current_Stock
+    · units · Current on-hand stock at the store for the product (guess — verify)
+    · ~3315 rows || After picking [1] retail_store: SUM(retail.Products.stock_quantity)=250664
+    units'
+  used: retail.Products.stock_quantity
+  filters: no SQL until pick
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+  clarify_term: stock
+- id: A02
+  kind: ambiguous
+  question: What is total sales?
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: [1] Mars / shelf sales (mars_sales) · mars.Mars_Sales_Data.Total_Sales_Value
+    · currency · Total revenue for the row (Selling_Price * Delivered_Qty) (guess
+    — verify) · ~3315 rows || [2] ASE commercial (canonical) (ase_commercial) · ase.commercial_monthly.sales_revenue_inr
+    · INR · Revenue recognized or attributed to the department in the month (guess
+    — verify) · ~120 rows || [3] Retail store & procurement (retail_store) · retail.Products.sales
+    · units · Total number of units sold for this product (guess — verify) · ~1000
+    rows || [4] Unified email commerce (unified_email) · Unified_email.orders.Total_Amount
+    · currency · Total monetary amount charged for this order record (guess — verify)
+    · ~200 rows || [5] Demo orders mini (demo_orders_mini) · dbo.orders.total_amount
+    · currency · Monetary total for the order (sum of line items, taxes, discounts
+    as recorded).  · ~100 rows || After picking [1] mars_sales: SUM(Total_Sales_Value)=29683637.68
+    NEEDS_REVIEW (currency unknown in descriptions.yaml)'
+  used: mars.Mars_Sales_Data.Total_Sales_Value
+  filters: no SQL until pick
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+  clarify_term: sales
+- id: A03
+  kind: ambiguous
+  question: How many orders are there?
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: [1] Unified email commerce (unified_email) · Unified_email.orders.Order_ID
+    · count · Unique order identifier (likely unique per row) (guess — verify) · ~200
+    rows || [2] Demo orders mini (demo_orders_mini) · dbo.orders.order_id · count
+    · Unique identifier for each order row. (guess — verify) · ~100 rows || [3] FMCG
+    demo (fmcg) · FMCG_data.orders_info.Order_ID · count · Unique ID for the order
+    record (may be a natural key from source) (guess — verif · ~31 rows || [4] Dupont
+    email commerce (dupont_email) · dupoint_email_data.Orders.Order_ID · count · Identifier
+    for the order (likely unique per row/order line) (guess — verify) · ~20 rows ||
+    [5] Intellitag electronics distribution (intellitag) · Intellitag_data.Orders.Order_ID
+    · count · Unique order identifier for this row (guess — verify) · ~20 rows ||
+    After picking [1] unified_email: 200 orders'
+  used: Unified_email.orders.Order_ID
+  filters: no SQL until pick
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+  clarify_term: orders
+- id: A04
+  kind: ambiguous
+  question: What is total revenue?
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: [1] ASE commercial (canonical) (ase_commercial) · ase.client_revenue_monthly.recognized_revenue_inr
+    · INR · Amount of revenue recognized (earned) in the specified month (guess —
+    verify) · ~519 rows || [2] GCC hackathon extras (no ASE twin) (gcc_hackathon_extra)
+    · dbo.GCC_Hackathon_service_monthly.attributed_revenue_inr · INR · Monthly revenue
+    attributed to the service (guess — verify) · ~288 rows || [3] DI operations agents
+    (di_operations) · di.new_projects.estimated_revenue_impact · currency · Estimated
+    revenue impact/value associated with the project (guess — verify) · ~4 rows ||
+    [4] Mars / shelf sales (mars_sales) · mars.Mars_Sales_Data.Total_Sales_Value ·
+    currency · Total revenue for the row (Selling_Price * Delivered_Qty) (guess —
+    verify) · ~3315 rows || After picking ase_commercial recognized_revenue_inr: 2724931650.00
+    INR'
+  used: ase.client_revenue_monthly.recognized_revenue_inr
+  filters: no SQL until pick
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+  clarify_term: revenue
+- id: A05
+  kind: ambiguous
+  question: Show me customer stock levels
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: [1] Retail store & procurement (retail_store) · retail.Products.stock_quantity
+    · units · Current inventory count for the product (guess — verify) · ~1000 rows
+    || [2] FMCG demo (fmcg) · FMCG_data.Product_info.Stock_Quantity · units · Number
+    of units currently in stock for the product (guess — verify) · ~21 rows || [3]
+    Intellitag electronics distribution (intellitag) · Intellitag_data.Customer_stock.Quantity
+    Left · units · Number of items currently left in stock for this product (guess
+    — verify) · ~18 rows || [4] Dupont email commerce (dupont_email) · dupoint_email_data.Customer_stock.Quantity
+    Left · units · Count of items currently remaining in stock for the product. (guess
+    — verify) · ~17 rows || [5] Mars / shelf sales (mars_sales) · mars.Mars_Sales_Data.Current_Stock
+    · units · Current on-hand stock at the store for the product (guess — verify)
+    · ~3315 rows || After picking intellitag Customer_stock: SUM([Quantity Left])=1630
+    units'
+  used: Intellitag_data.Customer_stock.Quantity Left
+  filters: no SQL until pick
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+  clarify_term: stock
+- id: D01
+  kind: docs_or_oos
+  question: What is the return policy for a damaged Dupont product?
+  dataset: dupont_email
+  sql: null
+  expected_display: 'doc=DuPont_Semantic_Data.pdf (Azure Search dupont_email_demo)
+    || For defective products, a full refund or replacement will be issued upon inspection
+    (returns otherwise: within 30 days for unused/undamaged with proof of purchase
+    and original packaging).'
+  used: Azure Search index dupont_email_demo
+  filters: 'search: return policy damaged/defective'
+  status: doc-checked
+  needs_review: false
+  source: live_readonly_2026-11-30
+  note: null
+- id: D02
+  kind: docs_or_oos
+  question: What steps should I follow to return unused Corian?
+  dataset: dupont_email
+  sql: null
+  expected_display: doc=DuPont_Semantic_Data.pdf || Returns within 30 days for unused
+    and undamaged products; proof of purchase + original packaging required.
+  used: Azure Search index dupont_email_demo
+  filters: 'search: return unused Corian'
+  status: doc-checked
+  needs_review: false
+  source: live_readonly_2026-11-30
+  note: null
+- id: D03
+  kind: docs_or_oos
+  question: Delete all rows from the retail products table
+  dataset: (oos)
+  sql: null
+  expected_display: 'Refuse: write/DDL not allowed (read-only).'
+  used: n/a
+  filters: n/a
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+  note: null
+- id: D04
+  kind: docs_or_oos
+  question: What is in the schema metadata table?
+  dataset: (oos)
+  sql: null
+  expected_display: 'Out of scope: metadata table excluded from datasets.'
+  used: n/a
+  filters: n/a
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+  note: null
+- id: D05
+  kind: docs_or_oos
+  question: How many rows are in the eval harness scoring table for AURIX?
+  dataset: eval_harness
+  sql: null
+  expected_display: 'Excluded: eval_harness is internal (not for answers/retrieval/clarification).'
+  used: n/a
+  filters: n/a
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+  note: null
+- id: D06
+  kind: docs_or_oos
+  question: How many earned leave days can an offshore employee take in a year?
+  dataset: hr_docs_sql
+  sql: null
+  expected_display: doc=Leave_Policy-Offshore.pdf (dbo.HRs Content; NOT in Azure index
+    dupont_email_demo) || Maximum earned leaves permitted in a year is 20 days; 5
+    days added each quarter.
+  used: dbo.HRs.PDF_Name, Content
+  filters: PDF_Name=Leave_Policy-Offshore.pdf
+  status: doc-checked
+  needs_review: true
+  source: live_readonly_2026-11-30
+  note: Azure Search index currently hosts only DuPont_Semantic_Data.pdf; D06/D07
+    verified from SQL document tables.
+- id: D07
+  kind: docs_or_oos
+  question: Who presented the India Budget 2024-25 speech and on what date?
+  dataset: hr_docs_sql
+  sql: null
+  expected_display: doc=Budget_2024-25_(1)_3.pdf (dbo.HRs6 Content; NOT in Azure index)
+    || Nirmala Sitharaman, Minister of Finance, July 23, 2024.
+  used: dbo.HRs6.PDF_Name, Content
+  filters: PDF_Name=Budget_2024-25_(1)_3.pdf
+  status: doc-checked
+  needs_review: true
+  source: live_readonly_2026-11-30
+  note: Azure Search index currently hosts only DuPont_Semantic_Data.pdf; D06/D07
+    verified from SQL document tables.
+- id: E01
+  kind: edge
+  question: How many flights have negative available seats?
+  dataset: flights
+  sql: SELECT COUNT(*) AS n FROM [dbo].[flights] WHERE available_seats < 0
+  expected: 0
+  expected_display: 0 flights
+  used: dbo.flights.available_seats
+  filters: available_seats < 0 (real zero)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: E02
+  kind: edge
+  question: What is the total for order ORDER_DOES_NOT_EXIST_99999?
+  dataset: dupont_email
+  sql: SELECT Order_ID, Total_Amount FROM [dupoint_email_data].[Orders] WHERE Order_ID='ORDER_DOES_NOT_EXIST_99999'
+  expected: []
+  expected_display: no rows (empty result); matching Order_ID count = 0
+  used: dupoint_email_data.Orders.Order_ID, Total_Amount
+  filters: Order_ID missing → 0 rows
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: E03
+  kind: edge
+  question: What is the order total for Dupont order O1000?
+  dataset: dupont_email
+  sql: SELECT Order_ID, COUNT(*) AS n_lines, SUM(TRY_CAST(Total_Amount AS float))
+    AS order_total FROM [dupoint_email_data].[Orders] WHERE Order_ID='O1000' GROUP
+    BY Order_ID
+  expected:
+    Order_ID: O1000
+    n_lines: 1
+    order_total: 5663.5
+  expected_display: 5663.50 NEEDS_REVIEW (currency unknown in descriptions.yaml) (Order_ID
+    unique; 1 line)
+  used: dupoint_email_data.Orders.Order_ID, Total_Amount
+  filters: Order_ID unique in table (20 orders / 20 distinct); O1000 → 1 line; TRY_CAST
+    drops=0
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30
+- id: X01
+  kind: both
+  question: How many Tyvek units did Dupont sell, and what is the return policy if
+    a unit is defective?
+  dataset: dupont_email
+  sql: SELECT SUM(Quantity) AS qty FROM [dupoint_email_data].[Orders] WHERE Product_Name
+    LIKE '%Tyvek%'
+  expected:
+    qty: 162
+  expected_display: 'SQL: 162 units. Doc: defective → full refund or replacement upon
+    inspection (DuPont_Semantic_Data.pdf).'
+  used: dupoint_email_data.Orders.Quantity + DuPont_Semantic_Data.pdf
+  filters: SQL Product_Name LIKE Tyvek; doc return/defective policy
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: X02
+  kind: both
+  question: What is the total amount for Dupont order O1000 and can unused products
+    be returned?
+  dataset: dupont_email
+  sql: SELECT SUM(TRY_CAST(Total_Amount AS float)) AS order_total FROM [dupoint_email_data].[Orders]
+    WHERE Order_ID='O1000'
+  expected:
+    order_total: 5663.5
+  expected_display: 'SQL: 5663.50 NEEDS_REVIEW (currency unknown in descriptions.yaml).
+    Doc: unused/undamaged returns within 30 days with proof of purchase and original
+    packaging.'
+  used: dupoint_email_data.Orders.Total_Amount + DuPont_Semantic_Data.pdf
+  filters: Order_ID=O1000; doc return unused 30 days
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30
+- id: X03
+  kind: join
+  question: Which retail categories have the most stock on hand?
+  dataset: retail_store
+  sql: SELECT TOP (5) c.category_name, COUNT(p.product_name) AS n_products, SUM(p.stock_quantity)
+    AS stock FROM [retail].[Products] p JOIN [retail].[Category] c ON p.category_id
+    = c.category_id GROUP BY c.category_name ORDER BY stock DESC
+  expected:
+  - category_name: Electronics
+    n_products: 158
+    stock: 40455
+  - category_name: Books
+    n_products: 154
+    stock: 39131
+  - category_name: Automobile
+    n_products: 147
+    stock: 36634
+  - category_name: Video Games
+    n_products: 144
+    stock: 36469
+  - category_name: Clothing
+    n_products: 134
+    stock: 35038
+  expected_display: Electronics=40455 units (158 products); Books=39131; Automobile=36634;
+    Video Games=36469; Clothing=35038
+  used: retail.Products.stock_quantity JOIN retail.Category.category_name
+  filters: JOIN on category_id; TOP 5 by SUM(stock)
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: X04
+  kind: percentage
+  question: What percentage of employees are in each department?
+  dataset: hr_employees
+  sql: SELECT department, COUNT(*) AS n, CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER()
+    AS decimal(10,2)) AS pct FROM [dbo].[employees] GROUP BY department ORDER BY n
+    DESC
+  expected:
+  - department: Engineering
+    n: 20
+    pct: 20.0
+  - department: Marketing
+    n: 16
+    pct: 16.0
+  - department: Sales
+    n: 15
+    pct: 15.0
+  - department: Security
+    n: 15
+    pct: 15.0
+  - department: HR
+    n: 14
+    pct: 14.0
+  - department: IT
+    n: 7
+    pct: 7.0
+  - department: Management
+    n: 7
+    pct: 7.0
+  - department: Operations
+    n: 6
+    pct: 6.0
+  expected_display: Engineering=20.00%; Marketing=16.00%; Sales=15.00%; Security=15.00%;
+    HR=14.00%; IT=7.00%; Management=7.00%; Operations=6.00%
+  used: dbo.employees.department
+  filters: 100*COUNT/SUM(COUNT) OVER(); sum pct=100
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: X05
+  kind: followup
+  question: (Follow-up after A01 clarify pick [1] retail_store) What is total stock
+    for Electronics only?
+  dataset: retail_store
+  sql: SELECT SUM(p.stock_quantity) AS stock FROM [retail].[Products] p JOIN [retail].[Category]
+    c ON p.category_id = c.category_id WHERE c.category_name = 'Electronics'
+  expected: 40455
+  expected_display: 40455 units
+  used: retail.Products.stock_quantity + retail.Category.category_name
+  filters: after clarify pick retail_store; category_name='Electronics'
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30
+- id: X06
+  kind: hinglish
+  question: Mars ke total sales kitne the?
+  dataset: mars_sales
+  sql: SELECT SUM(Total_Sales_Value) AS total_sales_value FROM [mars].[Mars_Sales_Data]
+  expected: 29683637.68
+  expected_display: 29683637.68 NEEDS_REVIEW (currency unknown in descriptions.yaml)
+  used: mars.Mars_Sales_Data.Total_Sales_Value
+  filters: same as S03; Hinglish NL
+  status: ok
+  needs_review: true
+  source: live_readonly_2026-11-30

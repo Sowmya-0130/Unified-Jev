@@ -1,0 +1,59 @@
+# Decisions for the 11 former "other" tables (2026-11-30)
+# Rule: include every non-empty non-clone unless system/metadata, test, or proven derived summary.
+version: 1
+decisions:
+  - table: dbo.AMH_Data
+    rows: 21
+    meaning: "Property/tenant document triage with fines and review fields"
+    decision: include
+    reason: "Non-empty business fact; own dataset amh_property_docs"
+  - table: dbo.department_info
+    rows: 6
+    meaning: "Department dim (name, budget, manager)"
+    decision: include
+    reason: "Joins hr_employees via Manager_ID→employee_id 6/6=100%"
+  - table: dbo.employees
+    rows: 100
+    meaning: "Employee roster (salary, dept, rating)"
+    decision: include
+    reason: "Non-empty; dataset hr_employees with department_info"
+  - table: dbo.first
+    rows: 16
+    meaning: "Soft-drinks monthly sales spreadsheet dump"
+    decision: include
+    reason: "Non-empty; not derived from Mars chocolate facts; dataset soft_drinks_monthly"
+  - table: dbo.flights
+    rows: 29
+    meaning: "Flight schedule/price/seats"
+    decision: include
+    reason: "Non-empty standalone domain; dataset flights"
+  - table: dbo.hospital_data_analysis
+    rows: 25
+    meaning: "Hospital discharge notes/instructions"
+    decision: include
+    reason: "No join key to HealthcareData (different grain/cols); dataset hospital_discharge"
+  - table: dbo.schema_metadata
+    rows: 17
+    meaning: "Column descriptions for a products catalog"
+    decision: exclude
+    reason: "System/metadata table (schema documentation), not business facts"
+  - table: dbo.ubo_entities
+    rows: 32
+    meaning: "Legal entities in UBO graph"
+    decision: include
+    reason: "Non-empty; dataset ubo_ownership"
+  - table: dbo.ubo_ownership_relationships
+    rows: 32
+    meaning: "Ownership edges between entities"
+    decision: include
+    reason: "parent/child entity_id → ubo_entities 100%; same dataset"
+  - table: dbo.ubo_registry
+    rows: 20
+    meaning: "Ultimate beneficial owners registry"
+    decision: include
+    reason: "Non-empty UBO domain; same dataset ubo_ownership"
+  - table: mars.Brand_Summary
+    rows: 14
+    meaning: "Brand-level Q1 sales spreadsheet"
+    decision: include
+    reason: "Not proven derived (brand⊆Mars Product_Name only 50%; sheet Snickers units≠fact SUM); own dataset mars_brand_summary"

@@ -9,11 +9,79 @@ if TYPE_CHECKING:
 
 from sql_pipeline import SqlValidationResult
 
+# Statement / node kinds that must never reach Azure SQL.
+_FORBIDDEN_ROOTS = frozenset(
+    {
+        "insert",
+        "update",
+        "delete",
+        "merge",
+        "create",
+        "drop",
+        "alter",
+        "command",
+        "execute",
+        "grant",
+        "revoke",
+        "transaction",
+        "set",
+        "pragma",
+        "copy",
+        "replace",
+        "truncate",
+    }
+)
+
+
+def _assert_single_select(tree, trees: list) -> SqlValidationResult | None:
+    """Allow only one SELECT / WITH…SELECT; reject writes, DDL, EXEC, SELECT INTO."""
+    from sqlglot import exp
+
+    if len(trees) != 1:
+        return SqlValidationResult(
+            False,
+            error_class="readonly",
+            message="Multiple SQL statements are not allowed",
+        )
+    root_key = (getattr(tree, "key", None) or type(tree).__name__).lower()
+    if root_key not in {"select", "union", "intersect", "except"}:
+        # WITH … SELECT is still a Select root in sqlglot.
+        if root_key in _FORBIDDEN_ROOTS or not isinstance(tree, exp.Select):
+            return SqlValidationResult(
+                False,
+                error_class="readonly",
+                message=f"Only SELECT / WITH…SELECT allowed (got {root_key})",
+            )
+    for cls_name, err in (
+        (exp.Insert, "INSERT"),
+        (exp.Update, "UPDATE"),
+        (exp.Delete, "DELETE"),
+        (exp.Merge, "MERGE"),
+        (exp.Create, "DDL"),
+        (exp.Drop, "DDL"),
+        (exp.Alter, "DDL"),
+        (exp.Command, "admin command"),
+        (exp.Execute, "EXEC"),
+    ):
+        if list(tree.find_all(cls_name)):
+            return SqlValidationResult(
+                False,
+                error_class="readonly",
+                message=f"{err} is blocked — database access is read-only",
+            )
+    if list(tree.find_all(exp.Into)):
+        return SqlValidationResult(
+            False,
+            error_class="readonly",
+            message="SELECT INTO is blocked — database access is read-only",
+        )
+    return None
+
 
 def validate_with_sqlglot(sql: str, catalog: "SqlCatalog") -> SqlValidationResult | None:
     try:
         import sqlglot
-        from sqlglot import exp, parse_one
+        from sqlglot import exp
     except ImportError:
         return None
 
@@ -21,9 +89,16 @@ def validate_with_sqlglot(sql: str, catalog: "SqlCatalog") -> SqlValidationResul
     if not raw:
         return SqlValidationResult(False, error_class="empty", message="Empty SQL")
     try:
-        tree = parse_one(raw, read="tsql")
+        trees = [t for t in sqlglot.parse(raw, read="tsql") if t is not None]
+        if not trees:
+            return SqlValidationResult(False, error_class="parse", message="Empty parse")
+        tree = trees[0]
     except Exception as exc:  # noqa: BLE001
         return SqlValidationResult(False, error_class="parse", message=str(exc)[:200])
+
+    blocked = _assert_single_select(tree, trees)
+    if blocked is not None:
+        return blocked
 
     normalized = tree.sql(dialect="tsql")
     tables = [t for t in tree.find_all(exp.Table)]

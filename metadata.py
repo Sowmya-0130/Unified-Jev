@@ -69,13 +69,25 @@ def _build_odbc_str(*, read_only_intent: bool = False) -> str:
 
 
 def _pyodbc_connect(*, read_only_intent: bool = False, attempts: int = 1):
-    """Direct ODBC connect (single attempt by default — outer layers own retry loops)."""
+    """Direct ODBC connect (single attempt by default — outer layers own retry loops).
+
+    Always returns a connection with autocommit=False. Callers must rollback()
+    (never commit) before close — Azure SQL access is read-only.
+    """
     last_err: Exception | None = None
     tries = max(1, attempts)
     for attempt in range(tries):
         try:
             with _odbc_lock:
-                return pyodbc.connect(_build_odbc_str(read_only_intent=read_only_intent))
+                conn = pyodbc.connect(
+                    _build_odbc_str(read_only_intent=read_only_intent),
+                    autocommit=False,
+                )
+                try:
+                    conn.autocommit = False
+                except Exception:  # noqa: BLE001
+                    pass
+                return conn
         except pyodbc.Error as exc:
             last_err = exc
             if tries > 1:
@@ -83,6 +95,13 @@ def _pyodbc_connect(*, read_only_intent: bool = False, attempts: int = 1):
                 time.sleep(0.75 * (attempt + 1))
     assert last_err is not None
     raise last_err
+
+
+def _rollback_quiet(conn) -> None:
+    try:
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # NullPool = new physical connection per checkout (avoids stale ODBC pool after graphrag)
@@ -108,8 +127,12 @@ engine = _create_sql_engine()
 # first real query will retry via fetch_dataframe_readonly's retry loop.
 try:
     with _odbc_lock:
-        _w = pyodbc.connect(_build_odbc_str(), autocommit=True)
-        _w.close()
+        _w = _pyodbc_connect(read_only_intent=False)
+        try:
+            _w.cursor().execute("SELECT 1")
+        finally:
+            _rollback_quiet(_w)
+            _w.close()
     _log.debug("metadata: module-level ODBC warm-up succeeded")
 except pyodbc.Error as _warm_exc:
     _log.warning(
@@ -129,11 +152,12 @@ def warm_odbc_connection() -> bool:
     """Lightweight ping; returns True on success (optional at startup)."""
     try:
         with _odbc_lock:
-            conn = pyodbc.connect(_build_odbc_str(read_only_intent=False))
+            conn = _pyodbc_connect(read_only_intent=False)
             try:
                 conn.cursor().execute("SELECT 1")
                 return True
             finally:
+                _rollback_quiet(conn)
                 conn.close()
     except pyodbc.Error as exc:
         _log.debug("ODBC warm failed: %s", exc)
@@ -141,7 +165,10 @@ def warm_odbc_connection() -> bool:
 
 
 def _fetch_dataframe_readonly_inner(sql: str):
-    """Run ODBC read loop (used under SQL_QUERY_TIMEOUT_S wall clock cap)."""
+    """Run ODBC read loop (used under SQL_QUERY_TIMEOUT_S wall clock cap).
+
+    autocommit=False; always rollback() in finally; never commit().
+    """
     import pandas as pd
 
     from sql_safety import assert_readonly_sql
@@ -152,22 +179,17 @@ def _fetch_dataframe_readonly_inner(sql: str):
     last_err: Exception | None = None
     max_try = 1
     for attempt in range(max_try):
+        conn = None
         try:
-            conn = pyodbc.connect(_build_odbc_str(), autocommit=True)
+            conn = _pyodbc_connect(read_only_intent=True)
+            cursor = conn.cursor()
             try:
-                cursor = conn.cursor()
-                try:
-                    cursor.execute(sql)
-                    rows = cursor.fetchall()
-                    columns = [col[0] for col in cursor.description] if cursor.description else []
-                finally:
-                    try:
-                        cursor.close()
-                    except Exception:  # noqa: BLE001
-                        pass
+                cursor.execute(sql)
+                rows = cursor.fetchall()
+                columns = [col[0] for col in cursor.description] if cursor.description else []
             finally:
                 try:
-                    conn.close()
+                    cursor.close()
                 except Exception:  # noqa: BLE001
                     pass
             return pd.DataFrame.from_records(rows, columns=columns)
@@ -186,7 +208,20 @@ def _fetch_dataframe_readonly_inner(sql: str):
                 break
             _log.warning("read_sql attempt %s/%s failed: %s", attempt + 1, max_try, exc)
             if attempt + 1 < max_try:
-                time.sleep(1.0 * (attempt + 1))
+                try:
+                    from API_unified import SQL_ODBC_RETRY_BASE_SLEEP_S
+
+                    base = float(SQL_ODBC_RETRY_BASE_SLEEP_S)
+                except Exception:  # noqa: BLE001
+                    base = 0.25
+                time.sleep(base * (attempt + 1))
+        finally:
+            if conn is not None:
+                _rollback_quiet(conn)
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
     assert last_err is not None
     raise last_err
 

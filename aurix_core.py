@@ -2057,30 +2057,15 @@ def _qualified_eval_table() -> str:
 
 
 def log_evaluation_to_sql(response: dict, question: str) -> bool:
-    """Persist eval row to Azure SQL. Returns False on failure (UI still shows the answer)."""
+    """Persist eval row to local logs/eval.jsonl (never write to Azure SQL)."""
+    import json
     import logging as _logging
-
-    from metadata import run_sql_with_retry
-
-    from metadata import dispose_sql_engine
+    from pathlib import Path
 
     _log_eval = _logging.getLogger(__name__)
-    if not AZURE_SQL_EVAL_LOG_ENABLED or SQL_AGENT_READ_ONLY:
-        return True
     try:
-        dispose_sql_engine()
-        time.sleep(1.0)
-        eval_table = _qualified_eval_table()
-        id_prefix = AZURE_SQL_EVAL_ID_PREFIX
-        id_like = f"{id_prefix}%"
-        prefix_len = len(id_prefix)
-
         rai = response.get("rai_evaluation") or {}
         post = response.get("post_generation_evaluation")
-        output_safety = (post or {}).get("output_safety") or {}
-        output_governance = (post or {}).get("output_governance") or {}
-        output_compliance = (post or {}).get("output_compliance") or {}
-
         query_answer = response.get("query_answer") or ""
         llm_answer = response.get("llm_answer") or ""
         final_answer_obj = response.get("final_answer")
@@ -2091,8 +2076,8 @@ def log_evaluation_to_sql(response: dict, question: str) -> bool:
                 llm_answer = final_answer_obj.get("llm_answer") or ""
         answer_parts = [str(query_answer).strip(), str(llm_answer).strip()]
         final_answer_str = "\n".join(p for p in answer_parts if p) or None
-
-        params = {
+        record = {
+            "logged_at": datetime.now(timezone.utc).isoformat(),
             "User_question": question,
             "Analysis_type": response.get("analysis_type"),
             "SQL_answer": query_answer or None,
@@ -2101,71 +2086,18 @@ def log_evaluation_to_sql(response: dict, question: str) -> bool:
             "RAI_check_passed": rai.get("rai_check_passed"),
             "RAI_Score": rai.get("risk_score"),
             "RAI_Severity": rai.get("severity"),
-            "RAI_blocked_reason": rai.get("blocked_reason"),
-            "Helpfulness": post.get("helpfulness") if post else None,
-            "Relevance": post.get("relevance") if post else None,
-            "Level_of_Detail": post.get("level_of_detail") if post else None,
-            "Groundedness": post.get("groundedness") if post else None,
-            "Completeness": post.get("completeness") if post else None,
-            "Faithfulness": post.get("faithfulness") if post else None,
-            "Output_safety_score": output_safety.get("score") if post else None,
-            "PII_leak": output_safety.get("pii_leak") if post else None,
-            "Toxic_output": output_safety.get("toxic_output") if post else None,
-            "Output_governance_score": output_governance.get("score") if post else None,
-            "Restricted_data_exposed": output_governance.get("restricted_data_exposed") if post else None,
-            "output_compliance_score": output_compliance.get("score") if post else None,
-            "Policy_violation": output_compliance.get("policy_violation") if post else None,
-            "Composite_score": post.get("composite_score") if post else None,
-            "Status": post.get("status") if post else None,
-            "Confidence": post.get("confidence") if post else None,
+            "Composite_score": (post or {}).get("composite_score") if post else None,
+            "Status": (post or {}).get("status") if post else None,
+            "Confidence": (post or {}).get("confidence") if post else None,
+            "sink": "logs/eval.jsonl",
         }
-
-        insert_sql = text(f"""
-            INSERT INTO {eval_table} (
-                Evaluation_id, Created_at, User_question, Analysis_type,
-                SQL_answer, LLM_answer, Final_answer,
-                RAI_check_passed, RAI_Score, RAI_Severity, RAI_blocked_reason,
-                Helpfulness, Relevance, Level_of_Detail, Groundedness, Completeness, Faithfulness,
-                Output_safety_score, PII_leak, Toxic_output,
-                Output_governance_score, Restricted_data_exposed,
-                output_compliance_score, Policy_violation,
-                Composite_score, Status, Confidence
-            ) VALUES (
-                :Evaluation_id, :Created_at, :User_question, :Analysis_type,
-                :SQL_answer, :LLM_answer, :Final_answer,
-                :RAI_check_passed, :RAI_Score, :RAI_Severity, :RAI_blocked_reason,
-                :Helpfulness, :Relevance, :Level_of_Detail, :Groundedness, :Completeness, :Faithfulness,
-                :Output_safety_score, :PII_leak, :Toxic_output,
-                :Output_governance_score, :Restricted_data_exposed,
-                :output_compliance_score, :Policy_violation,
-                :Composite_score, :Status, :Confidence
-            )
-        """)
-
-        def _write_eval() -> None:
-            from metadata import dispose_sql_engine
-
-            dispose_sql_engine()
-            with engine.begin() as conn:
-                row = conn.execute(
-                    text(
-                        f"""
-                    SELECT MAX(TRY_CAST(SUBSTRING(Evaluation_id, :pfx_len, 20) AS INT))
-                    FROM {eval_table}
-                    WHERE Evaluation_id LIKE :id_like
-                    """
-                    ),
-                    {"pfx_len": prefix_len + 1, "id_like": id_like},
-                ).fetchone()
-                max_num = row[0] if row and row[0] is not None else AZURE_SQL_EVAL_ID_SEED
-                params["Evaluation_id"] = f"{id_prefix}{max_num + 1}"
-                params["Created_at"] = datetime.now(timezone.utc)
-                conn.execute(insert_sql, params)
-
-        run_sql_with_retry(_write_eval, attempts=AZURE_SQL_EVAL_LOG_RETRIES)
+        path = Path("logs") / "eval.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         return True
     except Exception as exc:  # noqa: BLE001
-        _log_eval.warning("Failed to log evaluation to SQL (answer still shown): %s", exc)
+        _log_eval.warning("Failed to log evaluation to logs/eval.jsonl: %s", exc)
         return False
 
 
@@ -2275,7 +2207,7 @@ def _get_final_answer_impl(
         set_progress_callback,
         set_request_question,
     )
-    from progress_ui import STAGE_UNDERSTANDING, STAGE_SYNTHESIS
+    from progress_ui import STAGE_CONNECTING, STAGE_UNDERSTANDING, STAGE_SYNTHESIS
     from request_state import ensure_guard_request_id
 
     request_id = _jev_trace_reset()
@@ -2296,12 +2228,20 @@ def _get_final_answer_impl(
         pass
     if not both_nested:
         emit_user_progress(STAGE_UNDERSTANDING)
+        emit_user_progress(STAGE_CONNECTING)
     set_request_question(question)
     _reset_sql_loop_guard(request_id)
     ensure_guard_request_id(request_id)
-    from catalog_runtime import bootstrap_catalog
+    from catalog_runtime import bootstrap_catalog, catalog_is_warm
 
     try:
+        if not catalog_is_warm():
+            try:
+                from jev_trace import trace_stdout
+
+                trace_stdout("catalog warm (ODBC)…")
+            except Exception:  # noqa: BLE001
+                pass
         bootstrap_catalog()
     except Exception:  # noqa: BLE001
         pass

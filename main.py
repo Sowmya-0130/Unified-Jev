@@ -25,10 +25,13 @@ import threading
 import warnings
 from pathlib import Path
 
-# Cycle 71: process-local core for ask worker (never st.cache_resource from threads).
+# Cycle 71/93: process-local always-warm core (never st.cache_resource from ask threads).
 _CORE_LOCK = threading.Lock()
 _CORE_MOD = None
 _CORE_WARM_DONE = threading.Event()
+_CORE_WARM_ERROR: str | None = None
+_JOB_LOCK = threading.Lock()
+_ACTIVE_JOB: dict | None = None
 
 warnings.filterwarnings("ignore", message=".*flaml.automl.*", category=UserWarning)
 
@@ -516,8 +519,30 @@ def _clear_chat_session() -> None:
         pass
 
 
+def _warm_error_response(message: str) -> dict:
+    """User-visible exit when always-warm failed / timed out (no silent hang)."""
+    msg = (message or "").strip() or "Backend not ready. Restart Streamlit and try again."
+    return {
+        "llm_answer": msg,
+        "query_answer": "",
+        "Reasoning": "warm_timeout",
+        "final_answer": {"llm_answer": msg, "query_answer": ""},
+    }
+
+
 def _clear_pipeline_job() -> None:
+    global _ACTIVE_JOB
     job = st.session_state.pop("_pipeline_job", None)
+    with _JOB_LOCK:
+        if _ACTIVE_JOB is not None and (job is None or job is _ACTIVE_JOB):
+            job = _ACTIVE_JOB
+            _ACTIVE_JOB = None
+        elif (
+            isinstance(job, dict)
+            and _ACTIVE_JOB is not None
+            and job.get("question") == _ACTIVE_JOB.get("question")
+        ):
+            _ACTIVE_JOB = None
     if not isinstance(job, dict):
         return
     try:
@@ -542,65 +567,155 @@ def _clear_pipeline_job() -> None:
             pass
 
 
-def _get_aurix_core_for_worker():
+def _warm_core_once(*, force: bool = False):
     """
-    Plain import singleton for the ask worker.
-    Must NOT call @st.cache_resource (hangs / contends with ODBC on worker threads).
+    Single-flight import aurix_core + ODBC + catalog.
+    Ask workers must wait on _CORE_WARM_DONE — not re-enter import.
     """
-    global _CORE_MOD
+    global _CORE_MOD, _CORE_WARM_ERROR
     with _CORE_LOCK:
-        if _CORE_MOD is not None:
+        if _CORE_MOD is not None and not force:
+            _CORE_WARM_DONE.set()
             return _CORE_MOD
-        import aurix_core
-        from catalog_runtime import bootstrap_catalog
-
         try:
+            try:
+                from jev_trace import trace_stdout
+
+                trace_stdout("eager warm: importing aurix_core…")
+            except Exception:  # noqa: BLE001
+                pass
+            import aurix_core
+            from catalog_runtime import bootstrap_catalog
+            from metadata import warm_odbc_connection
+
+            try:
+                warm_odbc_connection()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                from jev_trace import trace_stdout
+
+                trace_stdout("eager warm: catalog bootstrap…")
+            except Exception:  # noqa: BLE001
+                pass
             bootstrap_catalog()
-        except Exception:  # noqa: BLE001
-            pass
-        _CORE_MOD = aurix_core
-        _CORE_WARM_DONE.set()
+            _CORE_MOD = aurix_core
+            _CORE_WARM_ERROR = None
+            try:
+                from jev_trace import trace_stdout
+
+                trace_stdout("eager warm: ready")
+            except Exception:  # noqa: BLE001
+                pass
+            return _CORE_MOD
+        except Exception as exc:  # noqa: BLE001
+            _CORE_WARM_ERROR = f"{type(exc).__name__}: {exc}"
+            try:
+                from jev_trace import trace_stdout
+
+                trace_stdout(f"eager warm failed: {_CORE_WARM_ERROR}")
+            except Exception:  # noqa: BLE001
+                pass
+            return None
+        finally:
+            _CORE_WARM_DONE.set()
+
+
+def _get_aurix_core_for_worker():
+    """Return warm singleton only — never starts a second cold import under the lock."""
+    if _CORE_MOD is not None:
         return _CORE_MOD
+    if not _CORE_WARM_DONE.is_set():
+        return None
+    return _CORE_MOD
 
 
 def _run_pipeline_in_worker(question: str, chat_history: list, cache_token: str):
-    """Ask worker: log accept first, then resolve core without Streamlit cache."""
-    del cache_token  # token only used by UI @st.cache_resource path
+    """Ask worker: wait for always-warm, then get_final_answer (no cold import)."""
+    del cache_token
+    from API_unified import AURIX_WARM_WAIT_S
+
     try:
         from jev_trace import emit_user_progress, trace_stdout
-        from progress_ui import STAGE_UNDERSTANDING
+        from progress_ui import STAGE_CONNECTING, STAGE_UNDERSTANDING
 
         trace_stdout("worker accepted question")
         emit_user_progress(STAGE_UNDERSTANDING)
+        if not _CORE_WARM_DONE.is_set():
+            emit_user_progress(STAGE_CONNECTING)
+            trace_stdout("worker waiting for eager warm…")
     except Exception:  # noqa: BLE001
         pass
+
+    if not _CORE_WARM_DONE.wait(timeout=float(AURIX_WARM_WAIT_S)):
+        msg = (
+            f"Backend did not become ready within {AURIX_WARM_WAIT_S:.0f}s. "
+            "Check Azure SQL connectivity, then restart Streamlit."
+        )
+        try:
+            from jev_trace import trace_stdout
+
+            trace_stdout(msg)
+        except Exception:  # noqa: BLE001
+            pass
+        return _warm_error_response(msg)
+
+    if _CORE_WARM_ERROR and _CORE_MOD is None:
+        msg = f"Backend warm failed: {_CORE_WARM_ERROR}"
+        return _warm_error_response(msg)
+
     core = _get_aurix_core_for_worker()
+    if core is None:
+        # Last resort single-flight (eager warm disabled / race).
+        core = _warm_core_once()
+    if core is None:
+        return _warm_error_response(
+            _CORE_WARM_ERROR or "Backend not ready. Restart Streamlit and try again."
+        )
+    try:
+        from jev_trace import trace_stdout
+
+        trace_stdout("worker using warm core — pipeline start")
+    except Exception:  # noqa: BLE001
+        pass
     return core.get_final_answer(question, chat_history=chat_history)
 
 
 def _ensure_pipeline_job(question: str) -> dict:
-    """Start (or reuse) a background get_final_answer job — never block the UI thread."""
+    """Start or reuse one process-level job per question (Streamlit session-safe)."""
     import queue
     from concurrent.futures import ThreadPoolExecutor
 
     from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
     from ui_event_bus import attach_queue
 
-    job = st.session_state.get("_pipeline_job")
-    if (
-        isinstance(job, dict)
-        and job.get("question") == question
-        and job.get("future") is not None
-    ):
-        return job
+    global _ACTIVE_JOB
+    with _JOB_LOCK:
+        job = _ACTIVE_JOB
+        if (
+            isinstance(job, dict)
+            and job.get("question") == question
+            and job.get("future") is not None
+            and not job["future"].done()
+        ):
+            st.session_state._pipeline_job = job
+            return job
+        sess = st.session_state.get("_pipeline_job")
+        if (
+            isinstance(sess, dict)
+            and sess.get("question") == question
+            and sess.get("future") is not None
+            and not sess["future"].done()
+        ):
+            _ACTIVE_JOB = sess
+            return sess
 
+    # Only clear when starting a different / new question.
     _clear_pipeline_job()
     ui_q: queue.SimpleQueue = queue.SimpleQueue()
     attach_queue(ui_q)
     cache_token = _aurix_cache_token()
     history = _backend_chat_history()
-    # Keep executor alive across Streamlit reruns (do NOT use `with` — that waits).
-    # Core/catalog warm runs inside the worker — UI only submits + paints Thinking.
     ex = ThreadPoolExecutor(max_workers=1)
     fut = ex.submit(_run_pipeline_in_worker, question, history, cache_token)
     job = {
@@ -610,6 +725,8 @@ def _ensure_pipeline_job(question: str) -> dict:
         "queue": ui_q,
         "status": USER_PROGRESS_LABELS.get(STAGE_UNDERSTANDING, "Thinking..."),
     }
+    with _JOB_LOCK:
+        _ACTIVE_JOB = job
     st.session_state._pipeline_job = job
     return job
 
@@ -730,30 +847,66 @@ if "chat_sessions" not in st.session_state:
     st.session_state.chat_sessions = []
 
 def _start_background_core_warm(cache_token: str) -> None:
-    """Warm core/catalog off the UI thread AFTER first paint is scheduled."""
+    """Always-warm: single-flight import+catalog with wall timeout (off UI thread)."""
     if globals().get("_AURIX_BG_WARM_STARTED"):
         return
     globals()["_AURIX_BG_WARM_STARTED"] = True
 
     def _warm() -> None:
+        global _CORE_WARM_ERROR
+        from API_unified import AURIX_EAGER_WARM, AURIX_WARM_TIMEOUT_S
+
+        if not AURIX_EAGER_WARM:
+            _CORE_WARM_DONE.set()
+            return
+        done = threading.Event()
+
+        def _do() -> None:
+            try:
+                _warm_core_once()
+            finally:
+                done.set()
+
+        t = threading.Thread(target=_do, daemon=True, name="aurix-core-warm-do")
+        t.start()
+        if not done.wait(timeout=float(AURIX_WARM_TIMEOUT_S)):
+            if _CORE_MOD is None:
+                _CORE_WARM_ERROR = (
+                    f"Backend warm timed out after {AURIX_WARM_TIMEOUT_S:.0f}s "
+                    "(import/SQL). Check Azure SQL, then restart Streamlit."
+                )
+                try:
+                    from jev_trace import trace_stdout
+
+                    trace_stdout(_CORE_WARM_ERROR)
+                except Exception:  # noqa: BLE001
+                    pass
+            _CORE_WARM_DONE.set()
         try:
-            # Prefer process singleton (same as worker) so ODBC warm is shared.
-            _get_aurix_core_for_worker()
-            # Also populate Streamlit cache for Refresh Data / UI helpers.
-            _aurix_core(cache_token)
+            if _CORE_MOD is not None:
+                _aurix_core(cache_token)
         except Exception:  # noqa: BLE001
             pass
-        finally:
-            _CORE_WARM_DONE.set()
 
     threading.Thread(
         target=_warm, daemon=True, name="aurix-core-warm"
     ).start()
 
 
+def _warm_status_label() -> str:
+    if _CORE_WARM_DONE.is_set():
+        if _CORE_MOD is not None and not _CORE_WARM_ERROR:
+            return "Ready"
+        if _CORE_WARM_ERROR:
+            return "Warm failed"
+        return "Warm incomplete"
+    return "Warming…"
+
+
 with st.sidebar:
     st.image(AURIX_LOGO_URL, width=48)
     st.markdown("**AURIX**")
+    st.caption(f"Backend: {_warm_status_label()}")
     if st.button("➕ New Chat", use_container_width=True):
         _clear_chat_session()
         st.rerun()
@@ -779,7 +932,7 @@ st.markdown(
     "### AURIX — Unified Retrieval & Intelligence",
 )
 
-# After chrome is scheduled: warm core/catalog in background (never block first paint).
+# After chrome is scheduled: always-warm core/catalog (ask path only waits).
 _start_background_core_warm(_cache_tok)
 
 _last_user_q = ""
@@ -802,14 +955,37 @@ for _msg_idx, message in enumerate(st.session_state.messages):
 
 pending_q = _pending_user_question()
 if pending_q:
-    # ChatGPT-feel: paint Thinking first, then submit job (core warm is off UI thread).
+    # Do not start the pipeline until always-warm finished (avoids dual cold imports).
     try:
-        from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
+        from progress_ui import STAGE_CONNECTING, STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
 
         thinking_label = USER_PROGRESS_LABELS.get(
             STAGE_UNDERSTANDING, "Thinking..."
         )
-        # Reuse in-flight status if job already exists; else optimistic Thinking.
+        connect_label = USER_PROGRESS_LABELS.get(
+            STAGE_CONNECTING, "Connecting to your data…"
+        )
+
+        if not _CORE_WARM_DONE.is_set():
+            with st.chat_message("assistant", avatar=_ASSISTANT_AVATAR):
+                with st.status(connect_label, expanded=True, state="running"):
+                    st.caption("Warming backend (one-time)…")
+            st.rerun()
+
+        if _CORE_WARM_ERROR and _CORE_MOD is None:
+            err_out = _warm_error_response(
+                f"Backend warm failed: {_CORE_WARM_ERROR}"
+            )
+            st.session_state.messages.append(
+                {
+                    "role": "assistant",
+                    "content": _assistant_text_from_output(err_out),
+                    "output": err_out,
+                }
+            )
+            _append_chat_turn(pending_q, err_out)
+            st.rerun()
+
         _prior = st.session_state.get("_pipeline_job")
         status_label = (
             str(_prior.get("status") or thinking_label)
@@ -831,17 +1007,10 @@ if pending_q:
                 job = _ensure_pipeline_job(pending_q)
                 if not job.get("status"):
                     job["status"] = thinking_label
-                fut = job.get("future")
-                if fut is not None and fut.done():
-                    fresh_output = _poll_pipeline_job(
-                        job,
-                        on_progress=lambda ev: _status_from_event(ev, job),
-                    )
-                else:
-                    fresh_output = _poll_pipeline_job(
-                        job,
-                        on_progress=lambda ev: _status_from_event(ev, job),
-                    )
+                fresh_output = _poll_pipeline_job(
+                    job,
+                    on_progress=lambda ev: _status_from_event(ev, job),
+                )
                 if fresh_output is None:
                     run_status.update(
                         label=str(job.get("status") or status_label),
@@ -881,7 +1050,6 @@ if pending_q:
         st.stop()
 
 if prompt := st.chat_input("Ask about your data…", key="aurix_chat_input"):
-    # Instant UI: append user turn and rerun so Thinking… paints before work starts.
-    _clear_pipeline_job()
+    # Instant UI only — single worker starts on pending path after warm is ready.
     st.session_state.messages.append({"role": "user", "content": prompt})
     st.rerun()

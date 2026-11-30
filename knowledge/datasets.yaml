@@ -1,0 +1,512 @@
+# AURIX dataset cards — edit freely. Used by profiling + (later) clarification UI.
+# Rules:
+# - Only non-empty tables; no dbo.<schema>.<table> shadow copies.
+# - Each clone family lists one canonical + excluded copies.
+# - docs_index: Azure AI Search index name when related, else null.
+# - All datasets stay available to AURIX.
+
+version: 1
+generated_note: "Draft from live profile 2026-11-30 — confirm before wiring into product."
+
+exclude_patterns:
+  - "dbo.*.*"           # dbo shadows like dbo.dupoint_email_data.Orders
+  - empty_tables: true
+
+datasets:
+  - id: healthcare
+    name: Healthcare claims
+    description: "Large flat healthcare claim/encounter style fact table."
+    answers: "Patient/claim volumes, diagnoses, amounts, dates in HealthcareData."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: HealthcareData, role: fact, rows: 55500 }
+
+  - id: food_reviews
+    name: Food reviews (vector demo)
+    description: "Product food reviews with embeddings support schema."
+    answers: "Review text, ratings, product sentiment samples."
+    docs_index: null
+    tables:
+      - { schema: test_vectorSupport, name: FoodReviews, role: fact, rows: 10000 }
+
+  - id: mars_sales
+    name: Mars / shelf sales
+    description: "Mars sales, shelf SKU daily, planogram and KPI tables."
+    answers: "Sales qty/price/stock on shelf, store visits, planogram KPIs."
+    docs_index: null
+    canonical_overrides: []
+    tables:
+      - { schema: mars, name: Mars_Sales_Data, role: fact, rows: 3315 }
+      - { schema: mars, name: shelf_sku_daily, role: fact, rows: 1861 }
+      - { schema: mars, name: shelf_visit, role: fact, rows: 75 }
+      - { schema: mars, name: retail_planogram_sales, role: fact, rows: 85 }
+      - { schema: mars, name: retail_planogram_stocks, role: fact, rows: 85 }
+      - { schema: mars, name: retail_planogram_store, role: dim, rows: 85 }
+      - { schema: mars, name: Monthly_Sales_Summary, role: agg, rows: 27 }
+      - { schema: mars, name: Urban_Grocery_KPI_Dashboard, role: agg, rows: 19 }
+      # Urban_Grocery_KPI_Dashboard_New: not present in live catalog (removed 2026-11-30)
+      - { schema: mars_simulator, name: retail_planogram_mock_data, role: sim, rows: 499 }
+      - { schema: dbo, name: Mars_sales_us_sample, role: sample, rows: 250 }
+
+  - id: ecommerce_users
+    name: Ecommerce users
+    description: "Simple ecommerce user registry."
+    answers: "User counts, signup/update times."
+    docs_index: null
+    tables:
+      - { schema: ecommerce, name: user_table, role: dim, rows: 3000 }
+
+  - id: powerbi_audit
+    name: Power BI activity
+    description: "Power BI service activity / audit logs."
+    answers: "Who did what in Power BI, activity volumes over time."
+    docs_index: null
+    tables:
+      - { schema: powerbi_audit, name: PowerBIActivityLogs, role: fact, rows: 2016 }
+
+  - id: retail_store
+    name: Retail store & procurement
+    description: "Retail products, payments, purchases, users, procurement."
+    answers: "Product stock/price, purchases, payments, suppliers/procurement."
+    docs_index: null
+    tables:
+      - { schema: retail, name: Products, role: dim, rows: 1000 }
+      - { schema: retail, name: Payments, role: fact, rows: 1000 }
+      - { schema: retail, name: "Purchase History", role: fact, rows: 1000 }
+      - { schema: retail, name: "User Details", role: dim, rows: 1000 }
+      - { schema: retail, name: procurement_tables, role: fact, rows: 249 }
+      - { schema: retail, name: Category, role: dim, rows: 7 }
+      - { schema: retail, name: supplier_procurement, role: dim, rows: 4 }
+
+  - id: voice_agent
+    name: Voice agent telemetry
+    description: "Wide voice-agent conversation / telemetry dump."
+    answers: "Call/agent volumes and attribute distributions in voice_agent_data."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: voice_agent_data, role: fact, rows: 1800 }
+
+  - id: aon_funds
+    name: AON mutual fund metrics
+    description: "Mutual fund NAV, returns, risk metrics (many nvarchar numerics)."
+    answers: "Fund NAV, returns, Sharpe/alpha/beta style metrics."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: AON_mf_sql_data, role: fact, rows: 821 }
+
+  - id: ase_commercial
+    name: ASE commercial (canonical)
+    description: "ASE clients, contracts, revenue and skill demand. Prefer ase.* over GCC_Hackathon clones."
+    answers: "Client revenue, contracts, project skill demand, commercial monthly."
+    docs_index: null
+    clone_families:
+      - family: client_revenue_monthly
+        canonical: ase.client_revenue_monthly
+        reason: "same rows+cols as GCC twin (519×8); prefer ase schema (not dbo clone name)"
+        excluded: ["dbo.GCC_Hackathon_client_revenue_monthly (1)"]
+      - family: project_skill_demand
+        canonical: ase.project_skill_demand
+        reason: "same rows+cols (661×6); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_project_skill_demand"]
+      - family: contract_projects
+        canonical: ase.contract_projects
+        reason: "same rows+cols (264×5); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_contract_projects"]
+      - family: customer_monthly
+        canonical: ase.customer_monthly
+        reason: "same rows+cols (259×9); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_customer_monthly"]
+      - family: commercial_monthly
+        canonical: ase.commercial_monthly
+        reason: "same rows+cols (120×17); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_commercial_monthly"]
+      - family: contracts
+        canonical: ase.contracts
+        reason: "same rows+cols (32×10); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_contracts (1)"]
+      - family: clients
+        canonical: ase.clients
+        reason: "same rows+cols (12×8); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_clients"]
+      - family: employee_profile
+        canonical: ase.employee_profile
+        reason: "same rows+cols (100×9); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_employee_profile"]
+      - family: service_lines
+        canonical: ase.service_lines
+        reason: "same rows+cols (7×7); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_service_lines"]
+      - family: assumptions
+        canonical: ase.assumptions
+        reason: "same rows+cols (11×11); prefer ase schema"
+        excluded: ["dbo.GCC_Hackathon_assumptions (1)"]
+    tables:
+      - { schema: ase, name: project_skill_demand, role: fact, rows: 661 }
+      - { schema: ase, name: client_revenue_monthly, role: fact, rows: 519 }
+      - { schema: ase, name: contract_projects, role: fact, rows: 264 }
+      - { schema: ase, name: customer_monthly, role: fact, rows: 259 }
+      - { schema: ase, name: commercial_monthly, role: fact, rows: 120 }
+      - { schema: ase, name: employee_profile, role: dim, rows: 100 }
+      - { schema: ase, name: contracts, role: dim, rows: 32 }
+      - { schema: ase, name: clients, role: dim, rows: 12 }
+      - { schema: ase, name: service_lines, role: dim, rows: 7 }
+      - { schema: ase, name: assumptions, role: ref, rows: 11 }
+
+  - id: gcc_hackathon_extra
+    name: GCC hackathon extras (no ASE twin)
+    description: "GCC hackathon tables without a matching ase.* canonical."
+    answers: "AI workload, services, infrastructure, HR/finance/ops monthly, projects, allocations."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: GCC_Hackathon_ai_workload_monthly, role: fact, rows: 480 }
+      - { schema: dbo, name: GCC_Hackathon_service_monthly, role: fact, rows: 288 }
+      - { schema: dbo, name: "GCC hackathon projects", role: dim, rows: 240 }
+      - { schema: dbo, name: "GCC hackathon employee project allocations", role: fact, rows: 562 }
+      - { schema: dbo, name: "GCC hackathon employees", role: dim, rows: 100 }
+      - { schema: dbo, name: "GCC hackathon finance monthly", role: fact, rows: 120 }
+      - { schema: dbo, name: "GCC hackathon HR monthly", role: fact, rows: 120 }
+      - { schema: dbo, name: "GCC hackathon operations monthly", role: fact, rows: 120 }
+      - { schema: dbo, name: GCC_Hackathon_infrastructure_monthly, role: fact, rows: 120 }
+      - { schema: dbo, name: GCC_Hackathon_compliance_controls, role: ref, rows: 70 }
+      - { schema: dbo, name: "GCC hackathon market signals", role: ref, rows: 24 }
+      - { schema: dbo, name: GCC_Hackathon_strategic_options, role: ref, rows: 14 }
+
+  # SPLIT: dupoint_email_data vs Intellitag_data are different product catalogs
+  # (Product_Name cross-match 0%). Order_ID strings overlap 100% but products do not.
+  - id: dupont_email
+    name: Dupont email commerce
+    description: "Industrial PPE/materials orders (Tyvek, Corian, Kevlar). Single schema dupoint_email_data."
+    answers: "Dupont product orders, payments, shipments, distributors; docs via email demo index."
+    docs_index: dupont_email_demo
+    internal: false
+    join_proof:
+      - "Orders.Product_Name→Products.Product_Name: 5/5=100% (same schema)"
+      - "Orders.Order_ID→Shipments/Payments: 20/20=100%"
+      - "cross→Intellitag Products: 0/5=0% → do not mix schemas"
+    clone_families:
+      - family: Orders
+        canonical: dupoint_email_data.Orders
+        reason: "rows=20 cols=9; ties to docs index; Updated_email_dupoint same 20×9 (clone)"
+        excluded: ["Updated_email_dupoint.Orders", "dbo.dupoint_email_data.Orders", "dbo.Updated_email_dupoint.Orders"]
+      - family: Products
+        canonical: dupoint_email_data.Products
+        reason: "rows=5; 100% Order Product_Name match in-schema; NOT same catalog as Intellitag"
+        excluded: ["Updated_email_dupoint.Products", "dbo.dupoint_email_data.Products", "dbo.Updated_email_dupoint.Products"]
+      - family: Customer_info
+        canonical: dupoint_email_data.Customer_info
+        reason: "rows=20; Updated_email twin same size"
+        excluded: ["Updated_email_dupoint.Customer_info", "dbo.dupoint_email_data.Customer_info", "dbo.Updated_email_dupoint.Customer_info"]
+      - family: Shipments
+        canonical: dupoint_email_data.Shipments
+        reason: "rows=20; 100% Order_ID match to Orders"
+        excluded: ["Updated_email_dupoint.Shipments", "dbo.dupoint_email_data.Shipments", "dbo.Updated_email_dupoint.Shipments"]
+      - family: Payments
+        canonical: dupoint_email_data.Payments
+        reason: "rows=20; 100% Order_ID match to Orders"
+        excluded: ["Updated_email_dupoint.Payments", "dbo.dupoint_email_data.Payments", "dbo.Updated_email_dupoint.Payments"]
+      - family: Invoices
+        canonical: dupoint_email_data.Invoices
+        reason: "rows=20; keep same schema as Orders"
+        excluded: ["Updated_email_dupoint.Invoices", "dbo.dupoint_email_data.Invoices", "dbo.Updated_email_dupoint.Invoices"]
+      - family: Distributors
+        canonical: dupoint_email_data.Distributors
+        reason: "rows=5; schema-local dim"
+        excluded: ["dbo.dupoint_email_data.Distributors", "Email_Automation.Distributors", "dbo.Email_Automation.Distributors"]
+      - family: Customer_stock
+        canonical: dupoint_email_data.Customer_stock
+        reason: "rows=17; Dupont industrial stock (0% name match to Intellitag stock)"
+        excluded: ["dbo.dupoint_email_data.Customer_stock", "dbo.wa_email_data.Customer_stock"]
+      - family: Distributor_Orders
+        canonical: dupoint_email_data.Distributor_Orders
+        reason: "rows=5; keep schema-local (smaller than Intellitag twin — different catalog)"
+        excluded: ["dbo.dupoint_email_data.Distributor_Orders", "Email_Automation.Distributor_Orders"]
+      - family: Distributor_Products
+        canonical: dupoint_email_data.Distributor_Products
+        reason: "rows=10; schema-local"
+        excluded: ["dbo.dupoint_email_data.Distributor_Products"]
+      - family: Product_Pricing_History
+        canonical: dupoint_email_data.Product_Pricing_History
+        reason: "rows=5; schema-local"
+        excluded: ["dbo.dupoint_email_data.Product_Pricing_History"]
+      - family: Shipment_Tracking
+        canonical: dupoint_email_data.Shipment_Tracking
+        reason: "rows=5; schema-local"
+        excluded: ["dbo.dupoint_email_data.Shipment_Tracking"]
+    tables:
+      - { schema: dupoint_email_data, name: Orders, role: fact, rows: 20 }
+      - { schema: dupoint_email_data, name: Products, role: dim, rows: 5 }
+      - { schema: dupoint_email_data, name: Customer_info, role: dim, rows: 20 }
+      - { schema: dupoint_email_data, name: Shipments, role: fact, rows: 20 }
+      - { schema: dupoint_email_data, name: Payments, role: fact, rows: 20 }
+      - { schema: dupoint_email_data, name: Invoices, role: fact, rows: 20 }
+      - { schema: dupoint_email_data, name: Distributors, role: dim, rows: 5 }
+      - { schema: dupoint_email_data, name: Customer_stock, role: fact, rows: 17 }
+      - { schema: dupoint_email_data, name: Distributor_Orders, role: fact, rows: 5 }
+      - { schema: dupoint_email_data, name: Distributor_Products, role: dim, rows: 10 }
+      - { schema: dupoint_email_data, name: Product_Pricing_History, role: fact, rows: 5 }
+      - { schema: dupoint_email_data, name: Shipment_Tracking, role: fact, rows: 5 }
+
+  - id: intellitag
+    name: Intellitag electronics distribution
+    description: "Consumer electronics catalog (JBL, GoPro, etc.). Single schema Intellitag_data."
+    answers: "Electronics product stock, distributor orders/products, invoices, pricing, shipment tracking."
+    docs_index: null
+    internal: false
+    join_proof:
+      - "Orders.Product_Name→Products: 10/10=100%"
+      - "Customer_stock.[Product Name]→Products: 10/10=100%"
+      - "cross→dupoint Products: 0%=0% → do not mix with Dupont email"
+    clone_families:
+      - family: Orders
+        canonical: Intellitag_data.Orders
+        reason: "rows=20 cols=10 (more cols than dupoint); electronics catalog"
+        excluded: ["dbo.Intellitag_data.Orders"]
+      - family: Products
+        canonical: Intellitag_data.Products
+        reason: "rows=10 (most complete electronics list); 100% in-schema joins"
+        excluded: ["dbo.Intellitag_data.Products"]
+      - family: Customer_stock
+        canonical: Intellitag_data.Customer_stock
+        reason: "rows=18 (most); 100% Product Name→Products"
+        excluded: ["dbo.Intellitag_data.Customer_stock"]
+      - family: Distributor_Orders
+        canonical: Intellitag_data.Distributor_Orders
+        reason: "rows=10 (most vs dupoint 5)"
+        excluded: ["dbo.Intellitag_data.Distributor_Orders", "dbo.Intellitag_data.mohit"]
+      - family: Distributor_Products
+        canonical: Intellitag_data.Distributor_Products
+        reason: "rows=20 (most)"
+        excluded: ["dbo.Intellitag_data.Distributor_Products"]
+      - family: Invoices
+        canonical: Intellitag_data.Invoices
+        reason: "rows=20; Order_ID→Orders 100%"
+        excluded: ["dbo.Intellitag_data.Invoices"]
+      - family: Payments
+        canonical: Intellitag_data.Payments
+        reason: "rows=20 cols=7; Order_ID→Orders 100%"
+        excluded: ["dbo.Intellitag_data.Payments"]
+      - family: Shipments
+        canonical: Intellitag_data.Shipments
+        reason: "rows=20; keep schema-local with Orders"
+        excluded: ["dbo.Intellitag_data.Shipments"]
+      - family: Distributors
+        canonical: Intellitag_data.Distributors
+        reason: "rows=5; schema-local dim"
+        excluded: ["dbo.Intellitag_data.Distributors"]
+      - family: Product_Pricing_History
+        canonical: Intellitag_data.Product_Pricing_History
+        reason: "rows=10 (most)"
+        excluded: ["dbo.Intellitag_data.Product_Pricing_History"]
+      - family: Shipment_Tracking
+        canonical: Intellitag_data.Shipment_Tracking
+        reason: "rows=10 (most)"
+        excluded: ["dbo.Intellitag_data.Shipment_Tracking"]
+    tables:
+      - { schema: Intellitag_data, name: Orders, role: fact, rows: 20 }
+      - { schema: Intellitag_data, name: Products, role: dim, rows: 10 }
+      - { schema: Intellitag_data, name: Customer_stock, role: fact, rows: 18 }
+      - { schema: Intellitag_data, name: Distributor_Orders, role: fact, rows: 10 }
+      - { schema: Intellitag_data, name: Distributor_Products, role: dim, rows: 20 }
+      - { schema: Intellitag_data, name: Invoices, role: fact, rows: 20 }
+      - { schema: Intellitag_data, name: Payments, role: fact, rows: 20 }
+      - { schema: Intellitag_data, name: Shipments, role: fact, rows: 20 }
+      - { schema: Intellitag_data, name: Distributors, role: dim, rows: 5 }
+      - { schema: Intellitag_data, name: Product_Pricing_History, role: fact, rows: 10 }
+      - { schema: Intellitag_data, name: Shipment_Tracking, role: fact, rows: 10 }
+
+  - id: unified_email
+    name: Unified email commerce
+    description: "Larger email-commerce orders/payments/shipment (200 rows each)."
+    answers: "Order counts/amounts, payments, shipments for Unified_email."
+    docs_index: null
+    clone_families:
+      - family: orders
+        canonical: Unified_email.orders
+        reason: "rows=200; dbo.Unified_email.orders is empty shadow"
+        excluded: ["dbo.Unified_email.orders"]
+      - family: payments
+        canonical: Unified_email.payments
+        reason: "rows=200; dbo shadow empty"
+        excluded: ["dbo.Unified_email.payments"]
+      - family: shipment
+        canonical: Unified_email.shipment
+        reason: "rows=200; dbo shadow empty"
+        excluded: ["dbo.Unified_email.shipment"]
+    tables:
+      - { schema: Unified_email, name: orders, role: fact, rows: 200 }
+      - { schema: Unified_email, name: payments, role: fact, rows: 200 }
+      - { schema: Unified_email, name: shipment, role: fact, rows: 200 }
+
+  - id: fmcg
+    name: FMCG demo
+    description: "FMCG orders, products, payments, invoices, shipments."
+    answers: "FMCG order/product/payment/invoice/shipment questions."
+    docs_index: null
+    tables:
+      - { schema: FMCG_data, name: orders_info, role: fact, rows: 31 }
+      - { schema: FMCG_data, name: Payment_info, role: fact, rows: 31 }
+      - { schema: FMCG_data, name: invoice_info, role: fact, rows: 21 }
+      - { schema: FMCG_data, name: Product_info, role: dim, rows: 21 }
+      - { schema: FMCG_data, name: products_infor, role: dim, rows: 21 }
+      - { schema: FMCG_data, name: shipment_info, role: fact, rows: 21 }
+
+  - id: di_operations
+    name: DI operations agents
+    description: "Digital-ops agent runs, audits, recommendations, HR/finance micro facts."
+    answers: "Agent runs, audit trail, expenses, overtime, SLA, revenue entries."
+    docs_index: null
+    tables:
+      - { schema: di, name: agent_runs, role: fact, rows: 169 }
+      - { schema: di, name: audit_log, role: fact, rows: 66 }
+      - { schema: di, name: agent_recommendations, role: fact, rows: 55 }
+      - { schema: di, name: change_events, role: fact, rows: 42 }
+      - { schema: di, name: project_state, role: dim, rows: 18 }
+      - { schema: di, name: expenses, role: fact, rows: 7 }
+      - { schema: di, name: overtime_entries, role: fact, rows: 6 }
+      - { schema: di, name: new_projects, role: dim, rows: 4 }
+      - { schema: di, name: sla_incidents, role: fact, rows: 4 }
+      - { schema: di, name: employee_exits, role: fact, rows: 3 }
+      - { schema: di, name: new_employees, role: fact, rows: 3 }
+      - { schema: di, name: project_demand, role: fact, rows: 3 }
+      - { schema: di, name: revenue_entries, role: fact, rows: 1 }
+
+  - id: northern_trust
+    name: Northern Trust securities
+    description: "Securities borrow inventory, entitlements, fees, clients."
+    answers: "Borrow inventory, client entitlements, fund fees."
+    docs_index: null
+    tables:
+      - { schema: northern_trust_data, name: securities_borrow_inventory, role: fact, rows: 150 }
+      - { schema: northern_trust_data, name: client_account_entitlements, role: fact, rows: 120 }
+      - { schema: northern_trust_data, name: fund_product_master_fees, role: dim, rows: 120 }
+      - { schema: northern_trust_data, name: client_info, role: dim, rows: 104 }
+
+  - id: bing_copilot
+    name: Bing Copilot usage
+    description: "Copilot user and activity logs."
+    answers: "Copilot users and activity volumes."
+    docs_index: null
+    tables:
+      - { schema: bing, name: User_Activity_Log, role: fact, rows: 43 }
+      - { schema: bing, name: Copilot_User_Data, role: dim, rows: 20 }
+
+  - id: khc_oee
+    name: KHC OEE
+    description: "Overall equipment effectiveness sample."
+    answers: "OEE by date/line."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: KHC_OEE_Data, role: fact, rows: 250 }
+
+  - id: hr_samples
+    name: HR sample tables
+    description: "HRs* sample dumps; HRs6 is canonical."
+    answers: "HR headcount / attribute samples from HRs tables."
+    docs_index: null
+    clone_families:
+      - family: HRs
+        canonical: dbo.HRs6
+        reason: "most rows (322 vs 133/60/23/23); same 6 cols"
+        excluded: ["dbo.HRs", "dbo.HRs3", "dbo.HRs4", "dbo.HRs5"]
+    tables:
+      - { schema: dbo, name: HRs6, role: fact, rows: 322 }
+
+  - id: demo_orders_mini
+    name: Demo orders mini
+    description: "Small dbo orders/customers/products demo graph."
+    answers: "Classic orders/customers/products/items demo questions."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: order_items, role: fact, rows: 203 }
+      - { schema: dbo, name: orders, role: fact, rows: 100 }
+      - { schema: dbo, name: customers, role: dim, rows: 31 }
+      - { schema: dbo, name: products, role: dim, rows: 8 }
+      - { schema: dbo, name: Customer, role: dim, rows: 25 }
+      - { schema: dbo, name: Product, role: dim, rows: 25 }
+      - { schema: dbo, name: Purchase, role: fact, rows: 25 }
+      - { schema: dbo, name: Attributes, role: dim, rows: 25 }
+      - { schema: dbo, name: stocks, role: fact, rows: 500 }
+
+  # ── Former "other" (non-empty, non-clone) — classified 2026-11-30 ─────────
+  - id: amh_property_docs
+    name: AMH property documents
+    description: "Property/tenant document triage with fines and review workflow."
+    answers: "Property notices, fine amounts, urgency, review status."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: AMH_Data, role: fact, rows: 21 }
+
+  - id: hr_employees
+    name: HR employees & departments
+    description: "Employee roster joined to department_info via Manager_ID (100% match)."
+    answers: "Headcount, salary, department budgets, managers."
+    docs_index: null
+    join_proof:
+      - "department_info.Manager_ID → employees.employee_id: 6/6=100%"
+      - "employees.department → department_info.Department_Name: 5/8=62.5% (name only; use Manager_ID)"
+    tables:
+      - { schema: dbo, name: employees, role: fact, rows: 100 }
+      - { schema: dbo, name: department_info, role: dim, rows: 6 }
+
+  - id: soft_drinks_monthly
+    name: Soft drinks monthly sales sheet
+    description: "Spreadsheet-style soft-drinks Jan–Mar sales dump (dbo.first)."
+    answers: "Soft-drink monthly units/revenue from the sheet."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: first, role: agg, rows: 16 }
+
+  - id: flights
+    name: Flights
+    description: "Flight schedule/price/seat availability sample."
+    answers: "Flight counts, prices, routes, seat availability."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: flights, role: fact, rows: 29 }
+
+  - id: hospital_discharge
+    name: Hospital discharge notes
+    description: "Patient discharge instructions (not joinable to HealthcareData)."
+    answers: "Discharge diagnoses, meds, follow-up."
+    docs_index: null
+    tables:
+      - { schema: dbo, name: hospital_data_analysis, role: fact, rows: 25 }
+
+  - id: ubo_ownership
+    name: UBO ownership registry
+    description: "Ultimate beneficial owner entities, registry, ownership edges."
+    answers: "UBO entities, ownership %, control type, linked entities."
+    docs_index: null
+    join_proof:
+      - "ownership.parent_entity_id → entities.entity_id: 25/25=100%"
+      - "ownership.child_entity_id → entities.entity_id: 15/15=100%"
+    tables:
+      - { schema: dbo, name: ubo_entities, role: dim, rows: 32 }
+      - { schema: dbo, name: ubo_ownership_relationships, role: fact, rows: 32 }
+      - { schema: dbo, name: ubo_registry, role: fact, rows: 20 }
+
+  - id: mars_brand_summary
+    name: Mars brand summary sheet
+    description: "Brand-level Q1 spreadsheet; NOT proven derived from Mars_Sales_Data (50% brand⊆Product_Name; Snickers qty 3245 sheet vs 64608 fact)."
+    answers: "Brand-level Jan–Mar units/revenue from the sheet."
+    docs_index: null
+    tables:
+      - { schema: mars, name: Brand_Summary, role: agg, rows: 14 }
+
+  # EXCLUDED from datasets (rule): schema_metadata = metadata catalog of columns
+
+  - id: eval_harness
+    name: Eval harness
+    description: "AURIX evaluation logging tables."
+    answers: null
+    docs_index: null
+    internal: true
+    exclude_from_answers: true
+    exclude_from_retrieval: true
+    exclude_from_clarification: true
+    tables:
+      - { schema: dbo, name: Unified_Eval_Data, role: meta, rows: 122 }
+      - { schema: dbo, name: Unified_Evaluations_2, role: meta, rows: 40 }
+      - { schema: dbo, name: Unified_Eval, role: meta, rows: 13 }
+      - { schema: dbo, name: Eval_Solutions, role: meta, rows: 3 }
+      - { schema: dbo, name: Dummy_data_testing, role: meta, rows: 147 }

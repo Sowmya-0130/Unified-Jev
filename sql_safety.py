@@ -33,6 +33,13 @@ def normalize_agent_sql_identifiers(query: str) -> str:
     return _DBO_SCHEMA_TABLE.sub(r"[\1].[\2]", out)
 
 
+def _mask_sql_string_literals(sql: str) -> str:
+    """Replace N'…' / '…' / "…" literals so ; inside strings is not a statement split."""
+    out = re.sub(r"N?'(?:''|[^'])*'", "''", sql, flags=re.IGNORECASE)
+    out = re.sub(r'"(?:""|[^"])*"', '""', out)
+    return out
+
+
 def assert_readonly_sql(query: str) -> None:
     """Raise ValueError if the statement is not a safe read-only SELECT."""
     if not query or not str(query).strip():
@@ -45,7 +52,11 @@ def assert_readonly_sql(query: str) -> None:
         raise ValueError("Write/DDL/admin SQL is blocked — database access is read-only.")
     if _XP_PATTERN.search(normalized):
         raise ValueError("Extended stored procedures are blocked — database access is read-only.")
-    if ";" in normalized:
-        parts = [p.strip() for p in normalized.split(";") if p.strip()]
+    # SELECT … INTO creates a table — treat as write.
+    if re.search(r"\bSELECT\b[\s\S]*\bINTO\b", normalized, re.IGNORECASE):
+        raise ValueError("SELECT INTO is blocked — database access is read-only.")
+    masked = _mask_sql_string_literals(normalized)
+    if ";" in masked:
+        parts = [p.strip() for p in masked.split(";") if p.strip()]
         if len(parts) > 1:
             raise ValueError("Multiple SQL statements are not allowed.")

@@ -85,10 +85,16 @@ AZURE_LLM_REQUEST_TIMEOUT = _env_int("AZURE_LLM_REQUEST_TIMEOUT", 120)
 _llm_req_s = _env("LLM_REQUEST_TIMEOUT_S")
 LLM_REQUEST_TIMEOUT_S = max(10, int(_llm_req_s)) if _llm_req_s else AZURE_LLM_REQUEST_TIMEOUT
 _req_timeout = _env("REQUEST_TIMEOUT_S")
-REQUEST_TIMEOUT_S = max(60, int(_req_timeout)) if _req_timeout else 600
+# Interactive UX fail-fast (override via .env for long acceptance runs).
+REQUEST_TIMEOUT_S = max(30, int(_req_timeout)) if _req_timeout else 120
 REQUEST_LOCK_WAIT_S = max(5, _env_int("REQUEST_LOCK_WAIT_S", 30))
 AZURE_LLM_MAX_RETRIES = max(0, _env_int("AZURE_LLM_MAX_RETRIES", 3))
 AZURE_LLM_RETRY_BASE_MS = max(250, _env_int("AZURE_LLM_RETRY_BASE_MS", 1000))
+# Transient ODBC retry backoff base (seconds); multiplied by attempt index.
+_sql_retry_sleep = _env("SQL_ODBC_RETRY_BASE_SLEEP_S")
+SQL_ODBC_RETRY_BASE_SLEEP_S = (
+    max(0.05, float(_sql_retry_sleep)) if _sql_retry_sleep else 0.25
+)
 
 
 def _parse_llm_price_per_1k(raw: str | None) -> list[float] | None:
@@ -160,9 +166,11 @@ AZURE_SQL_DRIVER_REQUESTED = _env("AZURE_SQL_DRIVER")
 AZURE_SQL_SCHEMA = _env("AZURE_SQL_SCHEMA")
 AZURE_SQL_ENCRYPT = _env_bool("AZURE_SQL_ENCRYPT", True)
 AZURE_SQL_TRUST_SERVER_CERTIFICATE = _env_bool("AZURE_SQL_TRUST_SERVER_CERTIFICATE", True)
-AZURE_SQL_CONNECTION_TIMEOUT = _env_int("AZURE_SQL_CONNECTION_TIMEOUT", 60)
+# Interactive default: fail fast on dead SQL (was 60s → felt like 1 min hang).
+AZURE_SQL_CONNECTION_TIMEOUT = _env_int("AZURE_SQL_CONNECTION_TIMEOUT", 8)
 _sql_q_timeout = _env("SQL_QUERY_TIMEOUT_S")
-SQL_QUERY_TIMEOUT_S = max(5, int(_sql_q_timeout)) if _sql_q_timeout else AZURE_SQL_CONNECTION_TIMEOUT
+# Query wall independent of connect timeout (heavy reports: raise via .env).
+SQL_QUERY_TIMEOUT_S = max(5, int(_sql_q_timeout)) if _sql_q_timeout else 25
 AZURE_SQL_ODBC_RETRIES = _env_int("AZURE_SQL_ODBC_RETRIES", 4)
 AZURE_SQL_MARS_CONNECTION = _env_bool("AZURE_SQL_MARS_CONNECTION", True)
 AZURE_SQL_EVAL_LOG_RETRIES = _env_int("AZURE_SQL_EVAL_LOG_RETRIES", 3)
@@ -211,15 +219,15 @@ ENTITY_PROBE_WALL_S = max(0.2, _env_float("ENTITY_PROBE_WALL_S", 2.0))
 ENTITY_PROBE_MAX_TABLES = max(1, min(24, _env_int("ENTITY_PROBE_MAX_TABLES", 6)))
 # Per-query cap for probes only (main SQL keeps SQL_QUERY_TIMEOUT_S).
 ENTITY_PROBE_QUERY_TIMEOUT_S = max(
-    0.5, _env_float("ENTITY_PROBE_QUERY_TIMEOUT_S", 8.0)
+    0.5, _env_float("ENTITY_PROBE_QUERY_TIMEOUT_S", 2.5)
 )
 # One extra probe wall when first pass times out (Cycle 72).
 ENTITY_PROBE_RETRY_WALL_S = max(
-    0.5, _env_float("ENTITY_PROBE_RETRY_WALL_S", 4.0)
+    0.5, _env_float("ENTITY_PROBE_RETRY_WALL_S", 2.0)
 )
-# Cap first+retry probe budget (Cycle 73).
+# Cap first+retry probe budget (Cycle 73 / latency harden).
 ENTITY_PROBE_TOTAL_WALL_S = max(
-    1.0, _env_float("ENTITY_PROBE_TOTAL_WALL_S", 6.0)
+    1.0, _env_float("ENTITY_PROBE_TOTAL_WALL_S", 3.0)
 )
 # Catalog-driven Architect allowlist size when entity hits are empty.
 SCHEMA_CANDIDATE_TOP_K = max(2, min(24, _env_int("SCHEMA_CANDIDATE_TOP_K", 8)))
@@ -300,7 +308,7 @@ LLM_MAX_CONCURRENT = max(1, _env_int("LLM_MAX_CONCURRENT", 5))
 JEV_SHADOW_MODE = _env_bool("JEV_SHADOW_MODE", False)
 PRESTAGE_PARALLEL_ENABLED = _env_bool("PRESTAGE_PARALLEL_ENABLED", True)
 _prestage_wall = _env("PRESTAGE_WALL_S")
-PRESTAGE_WALL_S = max(0.5, float(_prestage_wall)) if _prestage_wall else 8.0
+PRESTAGE_WALL_S = max(0.5, float(_prestage_wall)) if _prestage_wall else 4.0
 PRESTAGE_MAX_WORKERS = max(2, _env_int("PRESTAGE_MAX_WORKERS", 5))
 _prestage_arm = _env("PRESTAGE_ARM_TIMEOUT_S")
 PRESTAGE_ARM_TIMEOUT_S = float(_prestage_arm) if _prestage_arm else 0.0
@@ -323,10 +331,10 @@ DATA_PROFILE_PATH = _env("DATA_PROFILE_PATH") or ".cache/data_profile.json"
 DATA_PROFILE_REFRESH_EACH_REQUEST = _env_bool("DATA_PROFILE_REFRESH_EACH_REQUEST", False)
 S14_PII_REDACT_ENABLED = _env_bool("S14_PII_REDACT_ENABLED", True)
 JEV_S1_SAFETY_ENABLED     = _env_bool("JEV_S1_SAFETY_ENABLED",      False)
-# off | grey_zone | always — JEV+regex decide; grey uses RAI LLM only in grey zone (when grey_zone)
-SAFETY_LLM_MODE = (_env("SAFETY_LLM_MODE") or "always").strip().lower()
+# off | grey_zone | always — default off (JEV+regex); RAI LLM only when explicitly enabled
+SAFETY_LLM_MODE = (_env("SAFETY_LLM_MODE") or "off").strip().lower()
 if SAFETY_LLM_MODE not in ("off", "grey_zone", "always"):
-    SAFETY_LLM_MODE = "always"
+    SAFETY_LLM_MODE = "off"
 _s1_allow = _env("SAFETY_JEV_ALLOW_LOW")
 SAFETY_JEV_ALLOW_LOW = float(_s1_allow) if _s1_allow else 0.05
 _s1_block = _env("SAFETY_JEV_BLOCK_HIGH")
@@ -335,7 +343,11 @@ JEV_S2_CLARITY_ENABLED    = _env_bool("JEV_S2_CLARITY_ENABLED",     False)
 JEV_S3_CACHE_ENABLED      = _env_bool("JEV_S3_CACHE_ENABLED",       False)
 JEV_S3_CACHE_VERSION      = (_env("JEV_S3_CACHE_VERSION") or "").strip()
 # Bump to invalidate poison semantic-cache rows (Cycle 76).
-PIPELINE_CACHE_EPOCH = (_env("PIPELINE_CACHE_EPOCH") or "c90").strip() or "c90"
+PIPELINE_CACHE_EPOCH = (_env("PIPELINE_CACHE_EPOCH") or "c93").strip() or "c93"
+# Always-warm: import+catalog before first ask (workers wait; no cold import on ask path).
+AURIX_EAGER_WARM = _env_bool("AURIX_EAGER_WARM", True)
+AURIX_WARM_TIMEOUT_S = max(5.0, _env_float("AURIX_WARM_TIMEOUT_S", 45.0))
+AURIX_WARM_WAIT_S = max(1.0, _env_float("AURIX_WARM_WAIT_S", 45.0))
 SEMANTIC_CACHE_ENABLED    = _env_bool("SEMANTIC_CACHE_ENABLED", True)
 SEMANTIC_CACHE_DB_PATH    = (_env("SEMANTIC_CACHE_DB_PATH") or "").strip()
 _ttl_h = _env("SEMANTIC_CACHE_TTL_HOURS")

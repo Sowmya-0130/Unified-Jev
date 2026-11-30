@@ -1,0 +1,594 @@
+{
+  "generated_at": "2026-11-30T10:55:00.623358+00:00",
+  "dupont_joins": [
+    {
+      "label": "Intellitag.Customer_stock.[Product Name] \u2192 Intellitag.Products",
+      "left_n": 10,
+      "right_n": 10,
+      "matched": 0,
+      "pct": 0.0
+    },
+    {
+      "label": "dupoint.Orders \u2192 dupoint.Shipments",
+      "left_n": 20,
+      "right_n": 20,
+      "matched": 20,
+      "pct": 100.0
+    },
+    {
+      "label": "dupoint.Orders \u2192 Intellitag.Shipments",
+      "left_n": 20,
+      "right_n": 20,
+      "matched": 20,
+      "pct": 100.0
+    }
+  ],
+  "cross_schema_ok_95": true,
+  "oos_counts": {
+    "other": 11,
+    "empty": 53,
+    "clone": 18
+  },
+  "oos_other": [
+    {
+      "schema": "dbo",
+      "name": "AMH_Data",
+      "rows": 21,
+      "reason": "other"
+    },
+    {
+      "schema": "mars",
+      "name": "Brand_Summary",
+      "rows": 14,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "department_info",
+      "rows": 6,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "employees",
+      "rows": 100,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "first",
+      "rows": 16,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "flights",
+      "rows": 29,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "hospital_data_analysis",
+      "rows": 25,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "schema_metadata",
+      "rows": 17,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_entities",
+      "rows": 32,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_ownership_relationships",
+      "rows": 32,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_registry",
+      "rows": 20,
+      "reason": "other"
+    }
+  ],
+  "oos_all": [
+    {
+      "schema": "dbo",
+      "name": "AMH_Data",
+      "rows": 21,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "bing.Copilot_User_Data",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "bing.User_Activity_Log",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "mars",
+      "name": "Brand_Summary",
+      "rows": 14,
+      "reason": "other"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Customer_info",
+      "rows": 20,
+      "reason": "clone"
+    },
+    {
+      "schema": "di",
+      "name": "department_autonomy",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "department_info",
+      "rows": 6,
+      "reason": "other"
+    },
+    {
+      "schema": "Email_Automation",
+      "name": "Distributor_Orders",
+      "rows": 5,
+      "reason": "clone"
+    },
+    {
+      "schema": "Email_Automation",
+      "name": "Distributors",
+      "rows": 5,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Customer_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Customer_stock",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Distributor_Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Distributor_Products",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Distributors",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Invoices",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Payments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Product_Pricing_History",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Products",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Shipment_Tracking",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "dupoint_email_data.Shipments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Email.promotional_table",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Email_Automation.Distributor_Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Email_Automation.Distributors",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "employees",
+      "rows": 100,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "first",
+      "rows": 16,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "flights",
+      "rows": 29,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.invoice_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.orders_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.Payment_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.product_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.products_infor",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "FMCG_data.shipment_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_assumptions (1)",
+      "rows": 11,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_client_revenue_monthly (1)",
+      "rows": 519,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_clients",
+      "rows": 12,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_commercial_monthly",
+      "rows": 120,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_contract_projects",
+      "rows": 264,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_contracts (1)",
+      "rows": 32,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_customer_monthly",
+      "rows": 259,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_employee_profile",
+      "rows": 100,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_project_skill_demand",
+      "rows": 661,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "GCC_Hackathon_service_lines",
+      "rows": 7,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "hospital_data_analysis",
+      "rows": 25,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Customer_stock",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Distributor_Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Distributor_Products",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Distributors",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Invoices",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.mohit",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Payments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Product_Pricing_History",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Products",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Shipment_Tracking",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Intellitag_data.Shipments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Invoices",
+      "rows": 20,
+      "reason": "clone"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Orders",
+      "rows": 20,
+      "reason": "clone"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Payments",
+      "rows": 20,
+      "reason": "clone"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "PowerBI_Audit",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "ProductReviews",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Products",
+      "rows": 5,
+      "reason": "clone"
+    },
+    {
+      "schema": "Email",
+      "name": "promotional_table",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "retail.procurement_tables",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "retail.supplier_procurement",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "schema_metadata",
+      "rows": 17,
+      "reason": "other"
+    },
+    {
+      "schema": "Updated_email_dupoint",
+      "name": "Shipments",
+      "rows": 20,
+      "reason": "clone"
+    },
+    {
+      "schema": "dbo",
+      "name": "test_vector_support.FoodReviews",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "test_vectorSupport.FoodReviews",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_entities",
+      "rows": 32,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_ownership_relationships",
+      "rows": 32,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "ubo_registry",
+      "rows": 20,
+      "reason": "other"
+    },
+    {
+      "schema": "dbo",
+      "name": "Unified_email.orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Unified_email.payments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Unified_email.shipment",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Customer_info",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Invoices",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Orders",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Payments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Products",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "Updated_email_dupoint.Shipments",
+      "rows": 0,
+      "reason": "empty"
+    },
+    {
+      "schema": "dbo",
+      "name": "wa_email_data.Customer_stock",
+      "rows": 0,
+      "reason": "empty"
+    }
+  ]
+}

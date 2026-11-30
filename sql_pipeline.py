@@ -307,7 +307,13 @@ def validate_sql(
 
         sg = validate_with_sqlglot(raw, catalog)
         if sg is not None and not sg.ok:
-            if sg.error_class in ("invalid_identifier", "parse", "empty", "unrequested_fanout"):
+            if sg.error_class in (
+                "invalid_identifier",
+                "parse",
+                "empty",
+                "unrequested_fanout",
+                "readonly",
+            ):
                 return sg
             # unknown_table from sqlglot may be alias noise — fall through to heuristics
     except Exception:  # noqa: BLE001
