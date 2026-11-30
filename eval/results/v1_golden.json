@@ -7,7 +7,10 @@
     "p50_s": 13.71,
     "p90_s": 34.53,
     "avg_llm_calls": 1.92,
-    "avg_db_calls": 0.76
+    "avg_db_calls": 0.76,
+    "avg_llm_calls_note": "undercounted",
+    "avg_llm_calls_reported": 1.92,
+    "llm_count_method": "v1: AutoGen OpenAIWrapper hook only (llm_telemetry.install); fast_llm AzureOpenAI + some critics/repairs may miss; jev_trace uses threading.local so thread-pool calls can drop. Cannot recount from logs. Marked undercounted. v2 counts every Azure chat.completions.create in aurix.llm."
   },
   "results": [
     {

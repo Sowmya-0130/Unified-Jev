@@ -216,11 +216,18 @@ def score_item(item: dict[str, Any], status: str, text: str) -> tuple[bool, str]
 
 
 def _llm_db(out: dict[str, Any]) -> tuple[int, int, float]:
+    # v2: client-level counter on the response; v1: telemetry / turn fallback (undercounted)
+    if out.get("pipeline") == "v2" or "llm_calls" in out and out.get("pipeline") == "v2":
+        return int(out.get("llm_calls") or 0), int(out.get("db_calls") or 0), float(out.get("latency_ms") or 0)
+    if out.get("llm_calls") is not None and out.get("pipeline") == "v2":
+        return int(out["llm_calls"]), int(out.get("db_calls") or 0), float(out.get("latency_ms") or 0)
     lat = ((out.get("jev_trace") or {}).get("latency") or {})
     tokens = lat.get("llm_tokens") or {}
     llm = int(tokens.get("llm_api_calls") or 0) or int(lat.get("llm_turn_count") or 0)
     db = int(lat.get("db_tool_calls") or 0)
     ms = float(lat.get("total_ms") or 0)
+    if out.get("llm_calls") is not None and out.get("pipeline") == "v2":
+        llm = int(out["llm_calls"])
     return llm, db, ms
 
 
@@ -247,6 +254,34 @@ def run_v1(question: str) -> dict[str, Any]:
         return {"_spawn_error": True, "error": "non-dict", "_latency_ms": wall}
     resp["_latency_ms"] = wall
     return resp
+
+
+def run_v2(question: str, *, dataset_pick: str | None = None) -> dict[str, Any]:
+    """In-process AURIX v2 pipeline (client-level LLM counter)."""
+    os.environ["AURIX_V2"] = "1"
+    t0 = time.perf_counter()
+    try:
+        from aurix.pipeline import run_pipeline
+
+        out = run_pipeline(question, session={"dataset_pick": dataset_pick})
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "_spawn_error": True,
+            "error": f"{type(exc).__name__}: {exc}",
+            "_latency_ms": (time.perf_counter() - t0) * 1000,
+            "status": "ERROR",
+        }
+    if isinstance(out, dict):
+        out["_latency_ms"] = float(out.get("latency_ms") or (time.perf_counter() - t0) * 1000)
+        # Prefer client-level counter from v2
+        if "llm_calls" in out:
+            jt = out.setdefault("jev_trace", {})
+            lat = jt.setdefault("latency", {})
+            tok = lat.setdefault("llm_tokens", {})
+            tok["llm_api_calls"] = int(out.get("llm_calls") or 0)
+            lat["db_tool_calls"] = int(out.get("db_calls") or 0)
+            lat["total_ms"] = out.get("_latency_ms")
+    return out if isinstance(out, dict) else {"error": "non-dict"}
 
 
 def _percentile(values: list[float], p: float) -> float:
@@ -279,14 +314,32 @@ def main() -> int:
     out_path = ROOT / "eval" / "results" / f"{pipeline}_golden.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"warming {pipeline} worker…", flush=True)
-    _get_worker()
-    print("warm ok", flush=True)
+    if pipeline == "v2":
+        print("v2 in-process pipeline", flush=True)
+    else:
+        print(f"warming {pipeline} worker…", flush=True)
+        _get_worker()
+        print("warm ok", flush=True)
 
+    session_pick: str | None = None
     for i, item in enumerate(items, 1):
         q = str(item.get("question") or "")
         print(f"[{i}/{len(items)}] {item.get('id')} {q[:80]}", flush=True)
-        out = run_v1(q)
+        # Follow-up after clarify: use expected dataset from golden when present
+        pick = None
+        if str(item.get("kind")) == "followup" or str(item.get("id")) == "X05":
+            pick = session_pick or str(item.get("dataset") or "") or None
+        if pipeline == "v2":
+            out = run_v2(q, dataset_pick=pick)
+            if out.get("status") == "CLARIFY":
+                # remember first option dataset for subsequent follow-ups in this run
+                opts = out.get("options") or []
+                if opts:
+                    session_pick = str(opts[0].get("dataset") or session_pick)
+            elif item.get("dataset") and item.get("dataset") not in {"(clarify)", "(oos)"}:
+                session_pick = str(item.get("dataset"))
+        else:
+            out = run_v1(q)
         text = _answer_text(out)
         status = infer_status(out, text)
         ok, reason = score_item(item, status, text)

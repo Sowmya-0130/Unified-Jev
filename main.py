@@ -201,6 +201,29 @@ def _render_answer_blocks(final_output: dict) -> None:
     llm_answer = _ui_text(final_output.get("llm_answer"))
     sections = final_output.get("both_sections")
 
+    # AURIX v2 CLARIFY → option buttons (session stores dataset pick)
+    if str(final_output.get("status") or "").upper() == "CLARIFY":
+        cq = _ui_text(final_output.get("clarifying_question")) or "Which dataset should I use?"
+        st.markdown(cq)
+        opts = final_output.get("options") or []
+        pending_q = None
+        for msg in reversed(st.session_state.get("messages") or []):
+            if msg.get("role") == "user":
+                pending_q = _ui_text(msg.get("content"))
+                break
+        cols = st.columns(min(3, max(1, len(opts))))
+        for i, opt in enumerate(opts):
+            label = _ui_text(opt.get("label") or opt.get("dataset") or f"option {i+1}")
+            # never show guess-verify crumbs
+            label = label.replace("(guess — verify)", "").replace("(guess - verify)", "").strip()
+            with cols[i % len(cols)]:
+                if st.button(label, key=f"aurix_clarify_{final_output.get('request_id')}_{i}"):
+                    st.session_state.aurix_dataset_pick = opt.get("dataset") or opt.get("id")
+                    if pending_q:
+                        st.session_state.messages.append({"role": "user", "content": pending_q})
+                    st.rerun()
+        return
+
     if _is_user_facing_exit(final_output):
         body = query_answer or llm_answer
         if body:
@@ -509,6 +532,7 @@ def _clear_chat_session() -> None:
     st.session_state.messages = []
     st.session_state.chat_history = []
     st.session_state.ui_answer_buf = {"sql": "", "docs": "", "pending_note": ""}
+    st.session_state.pop("aurix_dataset_pick", None)
     try:
         core_clear = _aurix_core(_aurix_cache_token())
         core_clear.clear_answer_cache()
@@ -630,9 +654,22 @@ def _get_aurix_core_for_worker():
     return _CORE_MOD
 
 
-def _run_pipeline_in_worker(question: str, chat_history: list, cache_token: str):
+def _run_pipeline_in_worker(
+    question: str,
+    chat_history: list,
+    cache_token: str,
+    dataset_pick: str | None = None,
+):
     """Ask worker: wait for always-warm, then get_final_answer (no cold import)."""
     del cache_token
+    import os
+
+    # AURIX v2 path (flag) — v1 untouched when unset
+    if str(os.environ.get("AURIX_V2") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        from aurix.pipeline import run_pipeline
+
+        return run_pipeline(question, session={"dataset_pick": dataset_pick})
+
     from API_unified import AURIX_WARM_WAIT_S
 
     try:
@@ -716,8 +753,9 @@ def _ensure_pipeline_job(question: str) -> dict:
     attach_queue(ui_q)
     cache_token = _aurix_cache_token()
     history = _backend_chat_history()
+    dataset_pick = st.session_state.get("aurix_dataset_pick")
     ex = ThreadPoolExecutor(max_workers=1)
-    fut = ex.submit(_run_pipeline_in_worker, question, history, cache_token)
+    fut = ex.submit(_run_pipeline_in_worker, question, history, cache_token, dataset_pick)
     job = {
         "question": question,
         "future": fut,
