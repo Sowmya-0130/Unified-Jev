@@ -5,6 +5,7 @@
 # Local / secrets / loop artifacts
 .loop/
 .cursor/
+.aurix/
 ISSUES.md
 .cache/
 .env
