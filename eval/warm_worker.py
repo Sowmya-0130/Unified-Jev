@@ -1,7 +1,8 @@
-"""Single warm acceptance worker subprocess (restart on question timeout)."""
+"""Single warm acceptance worker subprocess (hard-kill on question timeout)."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -19,17 +20,29 @@ _worker_lock = threading.Lock()
 class WarmAcceptWorker:
     def __init__(self) -> None:
         self._proc: subprocess.Popen[str] | None = None
+        self._io_lock = threading.Lock()
         self._start()
+
+    def _env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        env.setdefault("ORCHESTRATOR", "pipeline")
+        env["TRACE_PRINT_SUMMARY"] = "false"
+        env["SEMANTIC_CACHE_ENABLED"] = "false"
+        env["JEV_S3_CACHE_ENABLED"] = "false"
+        env["LLM_RESPONSE_CACHE"] = "false"
+        env.pop("AURIX_V2", None)
+        return env
 
     def _start(self) -> None:
         self._proc = subprocess.Popen(
             [sys.executable, str(_WORKER)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,  # avoid PIPE deadlock
             text=True,
             bufsize=1,
             cwd=str(_ROOT),
+            env=self._env(),
         )
         self._ping()
 
@@ -45,7 +58,7 @@ class WarmAcceptWorker:
             raise RuntimeError("accept_worker not ok")
 
     def restart(self) -> None:
-        if self._proc and self._proc.poll() is None:
+        if self._proc is not None and self._proc.poll() is None:
             self._proc.kill()
             try:
                 self._proc.wait(timeout=5)
@@ -54,57 +67,50 @@ class WarmAcceptWorker:
         self._start()
 
     def ask(self, question: str, timeout_s: float) -> tuple[Any, str | None]:
-        if not self._proc or self._proc.poll() is not None:
-            self._start()
-        assert self._proc and self._proc.stdin and self._proc.stdout
-        t0 = time.monotonic()
-        self._proc.stdin.write(json.dumps({"question": question}) + "\n")
-        self._proc.stdin.flush()
-        try:
-            line = self._readline_within(timeout_s)
-        except TimeoutError:
-            self.restart()
-            return None, f"question_timeout_after_{timeout_s}s"
-        if not line.strip():
-            self.restart()
-            return None, "worker_empty_stdout"
-        try:
-            pkt = json.loads(line)
-        except json.JSONDecodeError as exc:
-            self.restart()
-            return None, f"worker_json_error:{exc}"
-        if not pkt.get("ok"):
-            return None, str(pkt.get("error") or "worker_error")
-        resp = pkt.get("response")
-        if isinstance(resp, dict):
-            lat = (resp.get("jev_trace") or {}).get("latency") or {}
-            if lat.get("total_ms") is None and pkt.get("latency_ms") is not None:
-                lat = {**lat, "total_ms": pkt.get("latency_ms")}
-                jt = resp.setdefault("jev_trace", {})
-                jt["latency"] = lat
-        _ = t0
-        return resp, None
+        with self._io_lock:
+            if not self._proc or self._proc.poll() is not None:
+                self._start()
+            assert self._proc and self._proc.stdin and self._proc.stdout
+            self._proc.stdin.write(json.dumps({"question": question}) + "\n")
+            self._proc.stdin.flush()
 
-    def _readline_within(self, timeout_s: float) -> str:
-        assert self._proc and self._proc.stdout
-        end = time.monotonic() + max(0.5, float(timeout_s))
+            box: dict[str, Any] = {}
 
-        def _reader() -> str:
-            return self._proc.stdout.readline()  # type: ignore[union-attr]
+            def _read() -> None:
+                try:
+                    box["line"] = self._proc.stdout.readline()  # type: ignore[union-attr]
+                except Exception as exc:  # noqa: BLE001
+                    box["exc"] = exc
 
-        from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(_reader)
+            t = threading.Thread(target=_read, daemon=True)
+            t.start()
+            t.join(timeout=max(0.5, float(timeout_s)))
+            if t.is_alive():
+                # Hard-kill blocked worker; daemon thread dies with the pipe.
+                self.restart()
+                return None, f"question_timeout_after_{timeout_s}s"
+            if "exc" in box:
+                self.restart()
+                return None, f"worker_read_error:{box['exc']}"
+            line = box.get("line") or ""
+            if not str(line).strip():
+                self.restart()
+                return None, "worker_empty_stdout"
             try:
-                return fut.result(timeout=max(0.1, end - time.monotonic()))
-            except FuturesTimeout as exc:
-                fut.cancel()
-                pool.shutdown(wait=False, cancel_futures=True)
-                raise TimeoutError(str(exc)) from exc
-            finally:
-                if not pool._shutdown:  # noqa: SLF001
-                    pool.shutdown(wait=False, cancel_futures=True)
+                pkt = json.loads(line)
+            except json.JSONDecodeError as exc:
+                self.restart()
+                return None, f"worker_json_error:{exc}"
+            if not pkt.get("ok"):
+                return None, str(pkt.get("error") or "worker_error")
+            resp = pkt.get("response")
+            if isinstance(resp, dict):
+                lat = (resp.get("jev_trace") or {}).get("latency") or {}
+                if lat.get("total_ms") is None and pkt.get("latency_ms") is not None:
+                    lat = {**lat, "total_ms": pkt.get("latency_ms")}
+                    jt = resp.setdefault("jev_trace", {})
+                    jt["latency"] = lat
+            return resp, None
 
 
 def get_warm_worker() -> WarmAcceptWorker:
