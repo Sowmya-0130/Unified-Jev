@@ -29,6 +29,7 @@ class _TraceState:
     match_row_count: int | None = None
     insight_path: str | None = None
     template_insight: dict | None = None
+    progress_callback: Callable[[str], None] | None = None
 
 
 _tls = threading.local()
@@ -83,6 +84,50 @@ def set_request_question(question: str) -> None:
 
 def get_request_question() -> str:
     return _st().request_question
+
+
+_PROGRESS_PARENT: dict[str, Callable[..., None]] = {}
+
+
+def set_progress_callback(callback: Callable[..., None] | None) -> None:
+    _st().progress_callback = callback
+    rid = (_st().request_id or "").strip()
+    if rid and callback is not None:
+        _PROGRESS_PARENT[rid] = callback
+
+
+def get_progress_callback_for_parent(parent_request_id: str | None) -> Callable[..., None] | None:
+    if not parent_request_id:
+        return _st().progress_callback
+    return _PROGRESS_PARENT.get(parent_request_id) or _st().progress_callback
+
+
+def emit_user_progress(stage: str, partial: dict | None = None) -> None:
+    try:
+        from ui_event_bus import push_progress
+
+        push_progress(stage, partial)
+    except Exception:  # noqa: BLE001
+        pass
+    cb = _st().progress_callback
+    if cb is None:
+        return
+    try:
+        cb(stage, partial)
+    except TypeError:
+        try:
+            cb(stage)
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def emit_partial_answer(payload: dict) -> None:
+    """Yield partial UI payload (e.g. SQL ready while docs leg still runs)."""
+    from progress_ui import STAGE_SYNTHESIS
+
+    emit_user_progress(STAGE_SYNTHESIS, dict(payload))
 
 
 def reset() -> str:
@@ -202,8 +247,45 @@ def merge_traces_into_response(resp: dict[str, Any], prefix: dict[str, Any]) -> 
         jt["request_id"] = rid
         lat["request_id"] = rid
     jt["latency"] = lat
+    lat.update(recompute_latency_from_timeline(merged_tl))
+    jt["latency"] = lat
     resp["jev_trace"] = jt
     return resp
+
+
+def recompute_latency_from_timeline(timeline: list[dict]) -> dict[str, float | bool | int]:
+    agent_steps = [s for s in timeline if s.get("kind") == "agent_turn"]
+    setup_steps = [s for s in timeline if s.get("kind") == "setup"]
+    db_steps = [s for s in timeline if s.get("kind") == "tool"]
+    jev_steps = [s for s in timeline if s.get("kind") == "jev"]
+    total_setup_ms = round(sum(float(s.get("duration_ms") or 0) for s in setup_steps), 1)
+    total_llm_ms = round(
+        sum(
+            float(s.get("duration_ms") or 0)
+            for s in agent_steps
+            if s.get("name") in _LLM_AGENT_NAMES
+        ),
+        1,
+    )
+    total_db_ms = round(sum(float(s.get("duration_ms") or 0) for s in db_steps), 1)
+    total_jev_ms = round(sum(float(s.get("duration_ms") or 0) for s in jev_steps), 1)
+    bucket_sum_ms = round(total_setup_ms + total_llm_ms + total_db_ms + total_jev_ms, 1)
+    wall_ms = 0.0
+    if timeline:
+        wall_ms = max(float(s.get("t_ms") or 0) for s in timeline)
+    tolerance = max(50.0, wall_ms * 0.05) if wall_ms > 0 else 50.0
+    buckets_ok = abs(bucket_sum_ms - wall_ms) <= tolerance
+    return {
+        "total_llm_ms": total_llm_ms,
+        "total_db_ms": total_db_ms,
+        "total_jev_ms": total_jev_ms,
+        "total_setup_ms": total_setup_ms,
+        "bucket_sum_ms": bucket_sum_ms,
+        "buckets_exclusive_within_1pct": buckets_ok,
+        "llm_turn_count": sum(1 for s in agent_steps if s.get("name") in _LLM_AGENT_NAMES),
+        "db_tool_calls": len(db_steps),
+        "jev_calls": len(jev_steps),
+    }
 
 
 def begin_chat_phase() -> None:
@@ -251,6 +333,11 @@ def record_termination(reason: str, **fields: Any) -> None:
     event("termination", **row)
 
 
+def get_termination() -> dict[str, Any] | None:
+    t = _st().termination
+    return dict(t) if isinstance(t, dict) else None
+
+
 def _overlap_tool_jev_ms(up_to_t_ms: float) -> float:
     return round(
         sum(
@@ -280,6 +367,14 @@ def record_llm_api_call(
         "t_ms": round((time.perf_counter() - _st().t0) * 1000, 1),
     }
     _st().llm_api_calls.append(row)
+
+
+def reset_segment_clock() -> None:
+    """Start a fresh timing segment without attributing prior wall to any agent."""
+    now = time.perf_counter()
+    _st().segment_start = now
+    _st().pending_tool_jev_ms = 0.0
+    _st().seg_open_t_ms = round((now - _st().t0) * 1000, 1)
 
 
 def mark_agent_transition(last_speaker: Any) -> None:
@@ -562,13 +657,24 @@ def print_latency_summary(summary: dict[str, Any] | None = None) -> None:
     ]
     tok = summary.get("llm_tokens") or {}
     if tok.get("llm_api_calls"):
+        try:
+            from llm_telemetry import estimate_cost_usd
+
+            est = estimate_cost_usd(
+                int(tok.get("prompt_tokens") or 0),
+                int(tok.get("completion_tokens") or 0),
+            )
+        except Exception:  # noqa: BLE001
+            est = float(summary.get("est_cost_usd") or 0.0)
+        summary["est_cost_usd"] = round(float(est), 6)
         lines.append(
-            "tokens: prompt=%s completion=%s reasoning=%s api_calls=%s"
+            "tokens: prompt=%s completion=%s reasoning=%s api_calls=%s est_cost=$%.6f"
             % (
                 tok.get("prompt_tokens", 0),
                 tok.get("completion_tokens", 0),
                 tok.get("reasoning_tokens", 0),
                 tok.get("llm_api_calls", 0),
+                summary["est_cost_usd"],
             )
         )
         for ag, bucket in sorted((summary.get("llm_tokens_by_agent") or {}).items()):

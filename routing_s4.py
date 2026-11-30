@@ -62,7 +62,33 @@ def preflight_s4(question: str, *, schema_summary: str) -> S4Preflight:
     if (jev.get("source") or "").strip() == "fallback":
         return S4Preflight(handled=False, jev=jev)
     low_conf = conf < JEV_CONFIDENCE_THRESHOLD
+    from dual_route import _SQL_INTENT, _has_doc_leg_intent, coerce_sql_only_route
+
+    pure_sql = bool(_SQL_INTENT.search(question or "")) and not _has_doc_leg_intent(
+        question or ""
+    )
     if low_conf:
+        # Cycle 77: pure DB metrics must not become Both (empty docs noise).
+        if pure_sql or coerce_sql_only_route(question, "Both-independent"):
+            log_gate_decision(
+                "S4",
+                input_summary={
+                    "question_len": len(question),
+                    "schema_chars": len(schema_summary),
+                },
+                decision="SQL-based",
+                confidence=conf,
+                threshold=JEV_CONFIDENCE_THRESHOLD,
+                action="skip_llm",
+                fallback_reason="low_confidence_sql_only",
+            )
+            return S4Preflight(
+                handled=False,
+                route="SQL-based",
+                next_agent="Sql_Generator",
+                jev=jev,
+                low_confidence_both=False,
+            )
         log_gate_decision(
             "S4",
             input_summary={"question_len": len(question), "schema_chars": len(schema_summary)},
@@ -83,6 +109,13 @@ def preflight_s4(question: str, *, schema_summary: str) -> S4Preflight:
         action="skip_llm",
     )
     if choice.startswith("Both"):
+        if pure_sql or coerce_sql_only_route(question, choice):
+            return S4Preflight(
+                handled=False,
+                route="SQL-based",
+                next_agent="Sql_Generator",
+                jev=jev,
+            )
         return _s4_mark_both_independent(jev=jev)
 
     next_ag = next_agent_for_route(choice)

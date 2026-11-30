@@ -16,6 +16,22 @@ def _dupont_cat() -> SqlCatalog:
     )
 
 
+def test_collapse_union_scalar_row_count():
+    q = "How many rows are in dupoint email data Orders?"
+    sql = (
+        "SELECT COUNT(*) AS RowCount FROM [dupoint_email_data].[Orders] "
+        "UNION ALL "
+        "SELECT COUNT(*) AS RowCount FROM [dupoint_email_data].[Customer_info]"
+    )
+    from sql_deterministic_repair import try_collapse_union_scalar
+
+    out = try_collapse_union_scalar(sql, q)
+    assert out
+    assert "UNION" not in out.upper()
+    assert "[dupoint_email_data].[Orders]" in out
+    assert "Customer_info" not in out
+
+
 def test_collapse_groupby_scalar_for_total_question():
     q = "What were the total Dupont order amounts for Kevlar Gloves in 2025?"
     sql = (
@@ -27,6 +43,49 @@ def test_collapse_groupby_scalar_for_total_question():
     assert out
     assert "GROUP BY" not in out.upper()
     assert "SUM(Total_Amount)" in out
+
+
+def test_collapse_groupby_also_strips_order_by():
+    q = (
+        "What is the total Total_Amount for Chemical Resistant Boots and "
+        "Kevlar Gloves orders in the last 2 months?"
+    )
+    sql = (
+        "SELECT TOP (100) [Product_Name], SUM([Total_Amount]) AS [Total_Amount_Sum] "
+        "FROM [dupoint_email_data].[Orders] "
+        "WHERE [Product_Name] IN (N'Chemical Resistant Boots', N'Kevlar Gloves') "
+        "GROUP BY [Product_Name] ORDER BY [Product_Name];"
+    )
+    out = try_collapse_groupby_scalar(sql, q)
+    assert out
+    assert "GROUP BY" not in out.upper()
+    assert "ORDER BY" not in out.upper()
+    assert "SUM([Total_Amount])" in out
+
+
+def test_collapse_aliased_groupby_validates():
+    cat = _dupont_cat()
+    q = (
+        "What is the total Total_Amount for Chemical Resistant Boots and "
+        "Kevlar Gloves orders in the last 2 months?"
+    )
+    sql = (
+        "SELECT [Orders].[Product_Name] AS Product_Name, "
+        "SUM([Orders].[Total_Amount]) AS Total_Amount "
+        "FROM [dupoint_email_data].[Orders] AS [Orders] "
+        "WHERE [Orders].[Product_Name] IN (N'Chemical Resistant Boots', N'Kevlar Gloves') "
+        "AND [Orders].[Order_Date] >= DATEADD(MONTH, -2, GETDATE()) "
+        "GROUP BY [Orders].[Product_Name] ORDER BY [Orders].[Product_Name];"
+    )
+    out = try_collapse_groupby_scalar(sql, q)
+    assert out
+    assert "GROUP BY" not in out.upper()
+    assert "AS [Orders]" not in out
+    assert "[Orders]." not in out
+    to_run, _ = repair_sql_until_valid(sql, q, cat)
+    assert to_run
+    assert "GROUP BY" not in to_run.upper()
+    assert "SUM(" in to_run.upper()
 
 
 def test_repair_sql_until_valid_groupby_and_year():

@@ -139,6 +139,10 @@ def augment_sql_generator_prompt(
     question: str,
     *,
     catalog: Any | None = None,
+    chat_history: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
-    core = f"{base}\n{schema}\n\n{user_msg}"
+    from chat_memory import format_chat_history_block
+
+    ctx = format_chat_history_block(chat_history)
+    core = f"{base}{ctx}\n{schema}\n\n{user_msg}"
     return prepend_few_shot_examples(core, question, catalog=catalog)

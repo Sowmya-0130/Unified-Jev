@@ -140,7 +140,11 @@ def question_requests_pii(question: str, profile: dict[str, Any] | None = None) 
 
 
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
-_PHONE_RE = re.compile(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b")
+# Require a real separator between groups — bare digit runs (ratings like
+# 3.930952381) must NOT match (Cycle 76).
+_PHONE_RE = re.compile(
+    r"(?<![\d.])(?:\+?1[\s\-.]?)?\(?\d{3}\)?[\s\-.]\d{3}[\s\-.]\d{4}(?!\d)"
+)
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 
 
@@ -153,7 +157,15 @@ def redact_pii_in_text(text: str) -> tuple[str, list[str]]:
     def _sub(pattern: re.Pattern[str], label: str, s: str) -> str:
         nonlocal redactions
 
-        def repl(_: re.Match[str]) -> str:
+        def repl(m: re.Match[str]) -> str:
+            span = m.group(0)
+            # Skip fractional decimals / long floats mistaken for phones.
+            if label == "phone" and (
+                "." in span
+                or (span.isdigit() and len(span) >= 9)
+                or re.fullmatch(r"\d+\.\d+", span)
+            ):
+                return span
             redactions.append(label)
             return f"[REDACTED:{label}]"
 

@@ -30,7 +30,44 @@ def golden_dupont_catalog() -> SqlCatalog:
         ("dbo", "customers"): ("dbo", "customers"),
         ("dbo", "amh_data"): ("dbo", "AMH_Data"),
     }
-    return SqlCatalog(tables=tables, display_names=display, join_edges=[])
+    column_types = {
+        ("dupoint_email_data", "orders", "orderid"): "INT",
+        ("dupoint_email_data", "orders", "order_date"): "DATETIME",
+        ("dupoint_email_data", "orders", "total_amount"): "DECIMAL(18,2)",
+        ("dupoint_email_data", "orders", "product_name"): "NVARCHAR(255)",
+        ("dupoint_email_data", "orders", "customer_id"): "INT",
+        ("dbo", "customers", "customer_id"): "INT",
+        ("dbo", "customers", "customer_name"): "NVARCHAR(255)",
+        ("dbo", "customers", "email"): "NVARCHAR(255)",
+        ("dbo", "orders", "order_id"): "INT",
+        ("dbo", "orders", "customer_id"): "INT",
+        ("dbo", "orders", "total_amount"): "DECIMAL(18,2)",
+        ("dbo", "orders", "order_date"): "DATETIME",
+        ("dbo", "amh_data", "document_type"): "NVARCHAR(255)",
+        ("dbo", "amh_data", "fine_amount"): "DECIMAL(18,2)",
+    }
+    row_counts = {
+        ("dupoint_email_data", "orders"): 20,
+        ("dbo", "customers"): 50,
+        ("dbo", "orders"): 100,
+        ("dbo", "amh_data"): 12,
+        ("dbo", "dupoint_email_data.orders"): 0,
+    }
+    joins = [
+        JoinEdge(
+            parent=("dbo", "orders"),
+            parent_column="customer_id",
+            ref=("dbo", "customers"),
+            ref_column="customer_id",
+        )
+    ]
+    return SqlCatalog(
+        tables=tables,
+        display_names=display,
+        column_types=column_types,
+        row_counts=row_counts,
+        join_edges=joins,
+    )
 
 
 def golden_catalog() -> SqlCatalog:

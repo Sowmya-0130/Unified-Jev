@@ -7,7 +7,6 @@ azure_llm_runtime.py
 azure_openai_endpoint.py
 answer_template.py
 safety_gate.py
-config.py
 gate_inputs.py
 graph_config.py
 insight_prompt.py

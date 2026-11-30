@@ -57,6 +57,50 @@ def _sql_fail_message(question: str, ctx: dict[str, Any]) -> str:
     )
 
 
+def _entity_not_found_message(_question: str, ctx: dict[str, Any]) -> str:
+    entity = str(ctx.get("entity") or "").strip() or "the requested item"
+    return (
+        f"I could not find any matching rows for '{entity}' in the database. "
+        "Try a slightly different filter, spelling, or rephrase the question."
+    )
+
+
+def _no_rows_message(_question: str, ctx: dict[str, Any]) -> str:
+    base = (
+        "I looked that up, but I couldn't find any matching rows for that. "
+        "Try a slightly different name, a broader time range, or rephrase — "
+        "I'm happy to dig again."
+    )
+    searched = [str(t).strip() for t in (ctx.get("searched_tables") or []) if str(t).strip()]
+    if not searched:
+        return base
+    shown = ", ".join(searched[:4])
+    return (
+        f"{base} "
+        f"(Checked: {shown}"
+        + ("…" if len(searched) > 4 else "")
+        + ".)"
+    )
+
+
+def _honest_template_message(_question: str, ctx: dict[str, Any]) -> str:
+    """Cycle 84: honest stub + optional tables-checked honesty (no jargon)."""
+    base = (
+        "I couldn't pin down exact numbers for that. "
+        "Could you rephrase or add a bit more detail?"
+    )
+    searched = [str(t).strip() for t in (ctx.get("searched_tables") or []) if str(t).strip()]
+    if not searched:
+        return base
+    shown = ", ".join(searched[:4])
+    return (
+        f"{base} "
+        f"(Checked: {shown}"
+        + ("…" if len(searched) > 4 else "")
+        + ".)"
+    )
+
+
 EXIT_REGISTRY: dict[str, ExitSpec] = {
     "pipeline_sql_exit": ExitSpec(
         "pipeline_sql_exit",
@@ -74,17 +118,31 @@ EXIT_REGISTRY: dict[str, ExitSpec] = {
     ),
     "pipeline_sql_no_rows": ExitSpec(
         "pipeline_sql_no_rows",
-        "The query ran successfully but found no matching rows for this question.",
+        lambda _q, ctx: _no_rows_message(_q, ctx),
         "pipeline_sql_no_rows",
+        True,
+        "query_answer",
+    ),
+    "pipeline_sql_entity_not_found": ExitSpec(
+        "pipeline_sql_entity_not_found",
+        _entity_not_found_message,
+        "pipeline_sql_entity_not_found",
         True,
         "query_answer",
     ),
     "pipeline_sql_honest_template": ExitSpec(
         "pipeline_sql_honest_template",
-        "No database answer could be produced for this question after validation.",
+        lambda _q, ctx: _honest_template_message(_q, ctx),
         "pipeline_sql_honest_template",
         True,
         "query_answer",
+    ),
+    "pipeline_unexpected_error": ExitSpec(
+        "pipeline_unexpected_error",
+        "Something went wrong while I was working on that — please try again in a moment.",
+        "pipeline_unexpected_error",
+        True,
+        "llm_answer",
     ),
     "pipeline_semantic_not_found": ExitSpec(
         "pipeline_semantic_not_found",
@@ -177,6 +235,36 @@ EXIT_REGISTRY: dict[str, ExitSpec] = {
         True,
         "query_answer",
     ),
+    "sql_fast_fail": ExitSpec(
+        "sql_fast_fail",
+        (
+            "I couldn't find the exact columns for this query. "
+            "Could you try rephrasing or checking the table name?"
+        ),
+        "sql_fast_fail",
+        True,
+        "query_answer",
+    ),
+    "sql_schema_exhausted": ExitSpec(
+        "sql_schema_exhausted",
+        (
+            "I couldn't find the exact columns for this query. "
+            "Could you try rephrasing or checking the table name?"
+        ),
+        "sql_schema_exhausted",
+        True,
+        "query_answer",
+    ),
+    "sql_intent_mismatch": ExitSpec(
+        "sql_intent_mismatch",
+        (
+            "I could not build SQL that matches your question after one correction attempt. "
+            "Try adding a clearer product name, metric, or time range."
+        ),
+        "sql_intent_mismatch",
+        True,
+        "query_answer",
+    ),
 }
 
 
@@ -201,6 +289,11 @@ def is_user_facing_exit(final_output: dict) -> bool:
         "pipeline_semantic_not_found",
         "pipeline_sql_honest_template",
         "pipeline_sql_no_rows",
+        "pipeline_sql_entity_not_found",
+        "pipeline_unexpected_error",
+        "sql_fast_fail",
+        "sql_schema_exhausted",
+        "sql_intent_mismatch",
     }
 
 
@@ -213,6 +306,12 @@ def operator_detail(reason: str, *, question: str = "", context: dict[str, Any] 
     if reason == "initiate_chat_exception":
         err = str(ctx.get("error") or "")
         return f"initiate_chat_exception | {err[:200]}"
+    if reason in ("sql_fast_fail", "sql_schema_exhausted"):
+        from sql_tool_outcome import schema_mismatch_reason
+
+        raw = str(ctx.get("last_sql_out") or "")
+        detail = schema_mismatch_reason(raw) or "schema mismatch"
+        return f"sql_fast_fail | reason: {detail}"
     if reason in ("pipeline_sql_exit", "safety_gate_sql_blocked", "sql_max_repair_rounds"):
         from sql_tool_outcome import pipeline_failure_detail
 
@@ -248,6 +347,11 @@ def resolve_exit(
         else:
             out["llm_answer"] = msg
             out.setdefault("query_answer", "")
+
+    # Cycle 84: preserve searched_tables for Thought Process honesty.
+    searched = ctx.get("searched_tables")
+    if isinstance(searched, list) and searched:
+        out["searched_tables"] = list(searched)
 
     fa = dict(out.get("final_answer") or {})
     fa.setdefault("query_answer", out.get("query_answer", ""))

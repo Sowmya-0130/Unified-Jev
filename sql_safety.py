@@ -7,21 +7,30 @@ _WRITE_DDL = re.compile(
     r"RECONFIGURE|DENY|KILL|SHUTDOWN|DBCC)\b",
     re.IGNORECASE,
 )
-_XP_PATTERN = re.compile(r"\b(xp_|sp_msforeachtable|sp_executesql)\b", re.IGNORECASE)
+_XP_PATTERN = re.compile(
+    r"\b(xp_|sp_[A-Za-z0-9_]+|sp_msforeachtable|sp_executesql)\b",
+    re.IGNORECASE,
+)
 
 
 _DBO_SCHEMA_TABLE = re.compile(
     r"\bdbo\.([A-Za-z_][\w]*)\.([A-Za-z_][\w]*)\b",
     re.IGNORECASE,
 )
+# Encoded shadow form: [dbo].[schema.table] → [schema].[table]
+_DBO_ENCODED_BRACKET = re.compile(
+    r"\[dbo\]\s*\.\s*\[([A-Za-z_][\w]*)\.([A-Za-z_][\w]*)\]",
+    re.IGNORECASE,
+)
 
 
 def normalize_agent_sql_identifiers(query: str) -> str:
     """
-    AutoGen often emits dbo.Schema.Table from cached metadata labels.
-    On Azure SQL the real object is usually [Schema].[Table], not dbo.Schema.Table.
+    AutoGen often emits dbo.Schema.Table / [dbo].[Schema.Table] from metadata labels.
+    On Azure SQL the real object is usually [Schema].[Table].
     """
-    return _DBO_SCHEMA_TABLE.sub(r"[\1].[\2]", query)
+    out = _DBO_ENCODED_BRACKET.sub(r"[\1].[\2]", query or "")
+    return _DBO_SCHEMA_TABLE.sub(r"[\1].[\2]", out)
 
 
 def assert_readonly_sql(query: str) -> None:

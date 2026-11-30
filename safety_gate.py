@@ -158,6 +158,19 @@ def evaluate_safety(
 
         jev = jev_s1_for_question(question) if JEV_S1_SAFETY_ENABLED else {"source": "jev_disabled"}
 
+    if isinstance(jev, dict) and jev.get("source") == "s1_timeout_allow":
+        return SafetyVerdict(
+            action="allow",
+            regex_block=False,
+            regex_flags=regex_flags,
+            jev=jev,
+            max_p_unsafe=0.0,
+            p_toxic=0.0,
+            p_injection=0.0,
+            p_pii=0.0,
+            reasons=["s1_timeout_allow"],
+        )
+
     if regex_block:
         pass  # handled below; regex wins over unavailable wording
     elif (jev.get("unavailable") or jev.get("source") == "jev_unavailable"):

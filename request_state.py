@@ -16,6 +16,9 @@ _DEFAULT_GUARD: dict[str, Any] = {
     "insight_done": False,
     "insight_schema_retries": 0,
     "validation_repairs": 0,
+    "schema_critique_repair_used": False,
+    "intent_judge_retry_used": False,
+    "sql_extract_repair_used": False,
     "jev_route": None,
     "jev_next_agent": None,
     "prestaged_schema": None,
@@ -33,6 +36,30 @@ def bump_validation_repair() -> int:
 
 def take_validation_repairs() -> int:
     return int(_guard().get("validation_repairs") or 0)
+
+
+def schema_critique_repair_used() -> bool:
+    return bool(_guard().get("schema_critique_repair_used"))
+
+
+def mark_schema_critique_repair_used() -> None:
+    _guard()["schema_critique_repair_used"] = True
+
+
+def intent_judge_retry_used() -> bool:
+    return bool(_guard().get("intent_judge_retry_used"))
+
+
+def mark_intent_judge_retry_used() -> None:
+    _guard()["intent_judge_retry_used"] = True
+
+
+def sql_extract_repair_used() -> bool:
+    return bool(_guard().get("sql_extract_repair_used"))
+
+
+def mark_sql_extract_repair_used() -> None:
+    _guard()["sql_extract_repair_used"] = True
 
 
 def _guard() -> dict[str, Any]:

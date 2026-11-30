@@ -19,11 +19,16 @@ if sys.platform == "win32":
     install_win_connection_reset_filter()
 
 import hashlib
-import html
-import importlib
 import logging
+import re
+import threading
 import warnings
 from pathlib import Path
+
+# Cycle 71: process-local core for ask worker (never st.cache_resource from threads).
+_CORE_LOCK = threading.Lock()
+_CORE_MOD = None
+_CORE_WARM_DONE = threading.Event()
 
 warnings.filterwarnings("ignore", message=".*flaml.automl.*", category=UserWarning)
 
@@ -84,6 +89,8 @@ _INTERNAL_REASONING = frozenset(
         "safety_gate_sql_blocked",
         "request_timeout",
         "pipeline_sql_honest_template",
+        "sql_fast_fail",
+        "sql_schema_exhausted",
     }
 )
 
@@ -97,6 +104,15 @@ def _thought_process_lines(final_output: dict) -> list[tuple[str, str]]:
     database_name = _ui_text(final_output.get("database_name"))
     if database_name and database_name.lower() not in ("n/a", "none"):
         lines.append(("Database Used", database_name))
+    # Cycle 84: surface tables already tried (honesty when SQL empty/honest).
+    searched = final_output.get("searched_tables") or []
+    if isinstance(searched, list) and searched:
+        shown = ", ".join(str(t) for t in searched[:6] if str(t).strip())
+        if shown:
+            lines.append(("Tables checked", shown + ("…" if len(searched) > 6 else "")))
+    selected = _ui_text(final_output.get("selected_table"))
+    if selected and selected.lower() not in ("n/a", "none"):
+        lines.append(("Selected table", selected))
     reasoning = _ui_text(final_output.get("Reasoning"))
     if (
         reasoning
@@ -121,18 +137,60 @@ def _is_user_facing_exit(final_output: dict) -> bool:
     return is_user_facing_exit(final_output)
 
 
+def _response_type_key(final_output: dict) -> str:
+    from response_ui import response_type_for_analysis
+
+    rt = _ui_text(final_output.get("response_type"))
+    if not rt:
+        rt = response_type_for_analysis(_ui_text(final_output.get("analysis_type")))
+    return rt
+
+
+def _combined_answer_markdown(final_output: dict) -> str:
+    from response_ui import format_combined_answer_markdown
+
+    return format_combined_answer_markdown(
+        query_answer=_ui_text(final_output.get("query_answer")),
+        llm_answer=_ui_text(final_output.get("llm_answer")),
+    )
+
+
+def _assistant_text_from_output(final_output: dict) -> str:
+    fa = final_output.get("final_answer") or {}
+    qa = _ui_text(final_output.get("query_answer") or fa.get("query_answer"))
+    la = _ui_text(final_output.get("llm_answer") or fa.get("llm_answer"))
+    if qa and la:
+        return f"{qa}\n\n{la}"
+    return qa or la
+
+
+def _append_chat_turn(user_q: str, final_output: dict) -> None:
+    from chat_memory import trim_chat_history
+
+    assistant = _assistant_text_from_output(final_output)
+    if not (user_q or "").strip() or not assistant:
+        return
+    hist = list(st.session_state.get("chat_history") or [])
+    hist.append({"user": user_q.strip(), "assistant": assistant})
+    st.session_state.chat_history = trim_chat_history(hist, max_pairs=3)
+
+
 def _display_answer_text(text: str) -> None:
     from API_unified import STREAMING_ENABLED
+    from ui_sanitize import strip_dangerous_html
 
-    if STREAMING_ENABLED and text and len(text) > 60:
+    # Template answers may already be html.escape'd — strip tags only here.
+    safe = strip_dangerous_html(text)
+    # Stream like ChatGPT/Claude whenever enabled (short answers included).
+    if STREAMING_ENABLED and safe and len(safe) > 24:
         def _chunks():
-            step = 48
-            for i in range(0, len(text), step):
-                yield text[i : i + step]
+            step = 28
+            for i in range(0, len(safe), step):
+                yield safe[i : i + step]
 
         st.write_stream(_chunks)
     else:
-        st.markdown(text)
+        st.markdown(safe)
 
 
 def _render_answer_blocks(final_output: dict) -> None:
@@ -147,24 +205,20 @@ def _render_answer_blocks(final_output: dict) -> None:
             return
 
     if _is_both_independent(final_output) and (query_answer or llm_answer):
+        from response_ui import format_combined_answer_markdown
+
+        combined = format_combined_answer_markdown(
+            query_answer=query_answer,
+            llm_answer=llm_answer,
+        )
+        if combined:
+            _display_answer_text(combined)
+            return
         if isinstance(sections, list) and sections:
             for block in sections:
-                title = _ui_text(block.get("title")) or "Answer"
                 body = _ui_text(block.get("body"))
-                if not body:
-                    continue
-                st.markdown(f"**{title}**")
-                if block.get("kind") == "sql":
+                if body:
                     st.markdown(body)
-                else:
-                    st.markdown(body)
-        else:
-            if query_answer:
-                st.markdown("**Database answer**")
-                st.markdown(query_answer)
-            if llm_answer:
-                st.markdown("**Documentation & policy**")
-                st.markdown(llm_answer)
         return
 
     if query_answer:
@@ -172,15 +226,19 @@ def _render_answer_blocks(final_output: dict) -> None:
         if at.startswith("sql"):
             _display_answer_text(query_answer)
         else:
+            from ui_sanitize import escape_html
+
             st.markdown(
                 f'<div style="color:#3498db; font-size:20px; padding:10px; border-radius:5px;">'
-                f"{html.escape(query_answer)}</div>",
+                f"{escape_html(query_answer)}</div>",
                 unsafe_allow_html=True,
             )
     if llm_answer:
+        from ui_sanitize import escape_html
+
         st.markdown(
             f'<div style="color:#ed4965; font-size:20px; padding:10px; border-radius:5px;">'
-            f"{html.escape(llm_answer)}</div>",
+            f"{escape_html(llm_answer)}</div>",
             unsafe_allow_html=True,
         )
 
@@ -192,35 +250,467 @@ def _show_thought_process_panel(final_output: dict) -> bool:
     return _is_meaningful_analysis_type(analysis_type) or bool(reasoning)
 
 
+def _extract_generated_sql(final_output: dict) -> str:
+    """Best-effort SQL for Thought Process / Query expanders."""
+    for key in ("generated_sql", "query", "executed_sql"):
+        val = _ui_text(final_output.get(key))
+        if val and re.search(r"\b(select|with)\b", val, re.I):
+            return val
+    jt = final_output.get("jev_trace") or {}
+    lat = jt.get("latency") if isinstance(jt, dict) else {}
+    if isinstance(lat, dict):
+        sqls = lat.get("executed_sqls") or []
+        if isinstance(sqls, list) and sqls:
+            last = _ui_text(sqls[-1])
+            if last:
+                return last
+    fa = final_output.get("final_answer") or {}
+    if isinstance(fa, dict):
+        for key in ("generated_sql", "query", "executed_sql"):
+            val = _ui_text(fa.get(key))
+            if val and re.search(r"\b(select|with)\b", val, re.I):
+                return val
+    return ""
+
+
+def _backend_chat_history() -> list[dict]:
+    from chat_memory import trim_chat_history
+
+    pairs: list[dict] = []
+    pending_user: str | None = None
+    for msg in st.session_state.get("messages") or []:
+        role = msg.get("role")
+        content = _ui_text(msg.get("content"))
+        if role == "user" and content:
+            pending_user = content
+        elif role == "assistant" and pending_user:
+            pairs.append({"user": pending_user, "assistant": content})
+            pending_user = None
+    return trim_chat_history(pairs, max_pairs=3)
+
+
+def _is_cache_hit(final_output: dict) -> bool:
+    jt = final_output.get("jev_trace") or {}
+    term = str(jt.get("termination_reason") or jt.get("termination") or "")
+    if isinstance(jt.get("termination"), dict):
+        term = str(jt["termination"].get("reason") or term)
+    return bool(final_output.get("semantic_cache_hit") or term == "cache_hit")
+
+
+def _answer_header_line(final_output: dict) -> str:
+    """ChatGPT-style: no heavy section banner for plain DB answers."""
+    from response_ui import COMBINED_HEADER, answer_section_header
+
+    rt = _response_type_key(final_output)
+    if rt == "combined":
+        return COMBINED_HEADER
+    # Docs / partial routes still get a light section label.
+    if rt == "documents" or final_output.get("docs_pending") or final_output.get("sql_pending"):
+        return answer_section_header(
+            rt,
+            partial_docs_pending=bool(final_output.get("docs_pending")),
+            partial_sql_pending=bool(final_output.get("sql_pending")),
+        )
+    return ""
+
+
+def _llm_usage_line(final_output: dict) -> str:
+    usage = final_output.get("llm_usage")
+    if not isinstance(usage, dict):
+        jt = final_output.get("jev_trace") or {}
+        lat = jt.get("latency") if isinstance(jt, dict) else {}
+        if isinstance(lat, dict):
+            try:
+                from llm_telemetry import usage_summary_from_latency
+
+                usage = usage_summary_from_latency(lat)
+            except Exception:  # noqa: BLE001
+                usage = lat.get("llm_tokens") or {}
+    if not isinstance(usage, dict):
+        return ""
+    pt = int(usage.get("prompt_tokens") or 0)
+    ct = int(usage.get("completion_tokens") or 0)
+    if pt == 0 and ct == 0 and not usage.get("est_cost_usd"):
+        return ""
+    try:
+        cost = float(usage.get("est_cost_usd") or 0.0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    return f"Tokens: {pt} + {ct} | Est. Cost: ${cost:.4f}"
+
+
+def _termination_reason(final_output: dict) -> str:
+    jt = final_output.get("jev_trace") or {}
+    if not isinstance(jt, dict):
+        return ""
+    term = jt.get("termination_reason") or jt.get("termination") or ""
+    if isinstance(term, dict):
+        return str(term.get("reason") or "")
+    lat = jt.get("latency") if isinstance(jt.get("latency"), dict) else {}
+    if not term and isinstance(lat, dict):
+        t2 = lat.get("termination")
+        if isinstance(t2, dict):
+            return str(t2.get("reason") or "")
+        if t2:
+            return str(t2)
+    return str(term or "")
+
+
+def _request_id(final_output: dict) -> str:
+    jt = final_output.get("jev_trace") or {}
+    if isinstance(jt, dict):
+        rid = jt.get("request_id")
+        if rid:
+            return str(rid)
+        lat = jt.get("latency")
+        if isinstance(lat, dict) and lat.get("request_id"):
+            return str(lat.get("request_id"))
+    return ""
+
+
+@st.fragment
+def _feedback_controls(msg_idx: int, final_output: dict, question: str) -> None:
+    """Thumbs feedback — fragment-scoped so the full chat/pipeline does not re-run."""
+    state_key = f"feedback_choice_{msg_idx}"
+    prior = st.session_state.get(state_key)
+    if prior:
+        label = "Helpful" if prior == "helpful" else "Not Helpful"
+        st.caption(f"Thanks — marked as {label}.")
+        return
+
+    c1, c2, _ = st.columns([1.2, 1.4, 6])
+    with c1:
+        up = st.button("👍 Helpful", key=f"fb_up_{msg_idx}", use_container_width=True)
+    with c2:
+        down = st.button("👎 Not Helpful", key=f"fb_down_{msg_idx}", use_container_width=True)
+    if not up and not down:
+        return
+    fb_type = "helpful" if up else "not_helpful"
+    answer = _assistant_text_from_output(final_output)
+    try:
+        from feedback_logger import log_feedback
+
+        path = log_feedback(
+            request_id=_request_id(final_output),
+            question=question,
+            answer=answer,
+            feedback_type=fb_type,
+            termination_reason=_termination_reason(final_output),
+        )
+        st.session_state[state_key] = fb_type
+        st.caption(f"Thanks — feedback saved ({path.name}).")
+    except Exception:  # noqa: BLE001
+        st.caption("Could not save feedback.")
+
+
+def _render_assistant_body(
+    final_output: dict,
+    *,
+    msg_idx: int | None = None,
+    question: str = "",
+) -> None:
+    from ui_degradation import degradation_warning
+
+    warn = degradation_warning(final_output)
+    if warn:
+        st.warning(f"⚠️ {warn}")
+
+    if _is_cache_hit(final_output):
+        st.caption("Cached response")
+
+    header = _answer_header_line(final_output)
+    rt = _response_type_key(final_output)
+    if rt == "combined" and (
+        _ui_text(final_output.get("query_answer")) or _ui_text(final_output.get("llm_answer"))
+    ):
+        body = _combined_answer_markdown(final_output)
+        if body:
+            if header:
+                st.markdown(header)
+            _display_answer_text(body)
+        else:
+            _render_answer_blocks(final_output)
+    else:
+        qa = _ui_text(final_output.get("query_answer"))
+        la = _ui_text(final_output.get("llm_answer"))
+        body = qa or la
+        if not body and isinstance(final_output.get("both_sections"), list):
+            body = "\n\n".join(
+                _ui_text(b.get("body"))
+                for b in final_output.get("both_sections") or []
+                if _ui_text(b.get("body"))
+            )
+        if body:
+            if header:
+                st.markdown(header)
+            _display_answer_text(body)
+        else:
+            _render_answer_blocks(final_output)
+
+    if msg_idx is not None:
+        _feedback_controls(msg_idx, final_output, question)
+
+    generated_sql = _extract_generated_sql(final_output)
+    usage_line = _llm_usage_line(final_output)
+
+    if _show_thought_process_panel(final_output) or generated_sql or usage_line:
+        icons = {"Analysis Type": "🔧", "Database Used": "🗃️", "Reasoning": "💡"}
+        thought_lines = _thought_process_lines(final_output)
+        with st.expander("🤖 AI Thought Process", expanded=False):
+            for label, value in thought_lines:
+                icon = icons.get(label, "")
+                st.markdown(f"**{icon} {label}:** {value}")
+            if usage_line:
+                st.markdown(f"**💰 Usage:** {usage_line}")
+            if generated_sql:
+                st.markdown("**Generated SQL:**")
+                st.code(generated_sql, language="sql")
+
+    if generated_sql or final_output.get("query"):
+        with st.expander("📜 Query & Explanation", expanded=False):
+            st.code(generated_sql or final_output.get("query", "N/A"), language="sql")
+            qe = _ui_text(final_output.get("query_explanation"))
+            if qe and "takes query as input" not in qe.lower():
+                st.markdown(f"**📖 Query Explanation:** {qe}")
+            else:
+                st.markdown("**📖 Query Explanation:** No additional details available.")
+
+    if final_output.get("python_code"):
+        with st.expander("🐍 Python Code & Execution", expanded=False):
+            st.code(final_output.get("python_code", ""), language="python")
+            pe = _ui_text(final_output.get("python_code_explanation"))
+            if pe and "takes query as input" not in pe.lower():
+                st.markdown(f"**📚 Code Explanation:** {pe}")
+            else:
+                st.markdown("**📚 Code Explanation:** No additional details available.")
+
+
+def _pending_user_question() -> str | None:
+    msgs = st.session_state.get("messages") or []
+    if not msgs or msgs[-1].get("role") != "user":
+        return None
+    return _ui_text(msgs[-1].get("content"))
+
+
+def _chat_title_from_messages() -> str:
+    for msg in st.session_state.get("messages") or []:
+        if msg.get("role") == "user":
+            t = _ui_text(msg.get("content"))
+            if t:
+                return t[:48] + ("…" if len(t) > 48 else "")
+    return "New conversation"
+
+
+def _clear_chat_session() -> None:
+    _clear_pipeline_job()
+    st.session_state.messages = []
+    st.session_state.chat_history = []
+    st.session_state.ui_answer_buf = {"sql": "", "docs": "", "pending_note": ""}
+    try:
+        core_clear = _aurix_core(_aurix_cache_token())
+        core_clear.clear_answer_cache()
+        from cache_manager import clear_all as clear_semantic_cache
+
+        clear_semantic_cache()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _clear_pipeline_job() -> None:
+    job = st.session_state.pop("_pipeline_job", None)
+    if not isinstance(job, dict):
+        return
+    try:
+        from ui_event_bus import detach_queue, drain_all
+
+        q = job.get("queue")
+        if q is not None:
+            drain_all(q)
+        detach_queue()
+    except Exception:  # noqa: BLE001
+        pass
+    ex = job.get("executor")
+    if ex is not None:
+        try:
+            ex.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            try:
+                ex.shutdown(wait=False)
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _get_aurix_core_for_worker():
+    """
+    Plain import singleton for the ask worker.
+    Must NOT call @st.cache_resource (hangs / contends with ODBC on worker threads).
+    """
+    global _CORE_MOD
+    with _CORE_LOCK:
+        if _CORE_MOD is not None:
+            return _CORE_MOD
+        import aurix_core
+        from catalog_runtime import bootstrap_catalog
+
+        try:
+            bootstrap_catalog()
+        except Exception:  # noqa: BLE001
+            pass
+        _CORE_MOD = aurix_core
+        _CORE_WARM_DONE.set()
+        return _CORE_MOD
+
+
+def _run_pipeline_in_worker(question: str, chat_history: list, cache_token: str):
+    """Ask worker: log accept first, then resolve core without Streamlit cache."""
+    del cache_token  # token only used by UI @st.cache_resource path
+    try:
+        from jev_trace import emit_user_progress, trace_stdout
+        from progress_ui import STAGE_UNDERSTANDING
+
+        trace_stdout("worker accepted question")
+        emit_user_progress(STAGE_UNDERSTANDING)
+    except Exception:  # noqa: BLE001
+        pass
+    core = _get_aurix_core_for_worker()
+    return core.get_final_answer(question, chat_history=chat_history)
+
+
+def _ensure_pipeline_job(question: str) -> dict:
+    """Start (or reuse) a background get_final_answer job — never block the UI thread."""
+    import queue
+    from concurrent.futures import ThreadPoolExecutor
+
+    from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
+    from ui_event_bus import attach_queue
+
+    job = st.session_state.get("_pipeline_job")
+    if (
+        isinstance(job, dict)
+        and job.get("question") == question
+        and job.get("future") is not None
+    ):
+        return job
+
+    _clear_pipeline_job()
+    ui_q: queue.SimpleQueue = queue.SimpleQueue()
+    attach_queue(ui_q)
+    cache_token = _aurix_cache_token()
+    history = _backend_chat_history()
+    # Keep executor alive across Streamlit reruns (do NOT use `with` — that waits).
+    # Core/catalog warm runs inside the worker — UI only submits + paints Thinking.
+    ex = ThreadPoolExecutor(max_workers=1)
+    fut = ex.submit(_run_pipeline_in_worker, question, history, cache_token)
+    job = {
+        "question": question,
+        "future": fut,
+        "executor": ex,
+        "queue": ui_q,
+        "status": USER_PROGRESS_LABELS.get(STAGE_UNDERSTANDING, "Thinking..."),
+    }
+    st.session_state._pipeline_job = job
+    return job
+
+
+def _poll_pipeline_job(job: dict, *, on_progress: object | None = None) -> dict | None:
+    """
+    Drain UI events for ≤100ms then return result if ready; else None (caller should rerun).
+    Never blocks waiting for the full pipeline.
+    """
+    from progress_ui import USER_PROGRESS_LABELS
+    from ui_event_bus import drain_all, drain_for
+
+    ui_q = job.get("queue")
+    fut = job.get("future")
+    if ui_q is not None:
+        # Non-blocking drain (get_nowait); brief yield when still running.
+        events = drain_for(ui_q, timeout_ms=50) if not (fut and fut.done()) else drain_all(ui_q)
+        for ev in events:
+            if ev.get("kind") == "progress":
+                label = USER_PROGRESS_LABELS.get(str(ev.get("stage") or ""))
+                if label:
+                    job["status"] = label
+            if on_progress is not None:
+                try:
+                    on_progress(ev)
+                except Exception:  # noqa: BLE001
+                    pass
+    if fut is None or not fut.done():
+        return None
+    return fut.result()
+
+
 st.set_page_config(
-    page_title="AURIX – (Affine Unified Retrieval & Intelligence eXecution)",
+    page_title="AURIX",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 st.markdown(
-    f"""
-    <div style='text-align: center;'>
-        <h2 style='font-size: 40px; font-family: Courier New, monospace;'>
-            <img src="{AURIX_LOGO_URL}" width="70" height="60">
-            <span style='background: linear-gradient(45deg, #ed4965, #c05aaf); -webkit-background-clip: text; -webkit-text-fill-color: transparent;'>
-                AURIX – (Affine Unified Retrieval & Intelligence eXecution)
-            </span>
-        </h2>
-    </div>
-    """,
+    """
+<style>
+div.block-container {
+  max-width: 820px !important;
+  padding-top: 1.5rem !important;
+  padding-bottom: 6rem !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+[data-testid="stChatMessage"] {
+  padding: 0.35rem 0.15rem !important;
+}
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] p {
+  line-height: 1.65 !important;
+  font-size: 1.02rem !important;
+  color: #1f2937 !important;
+}
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] ol,
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] ul {
+  line-height: 1.7 !important;
+  padding-left: 1.25rem !important;
+}
+[data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] li {
+  margin: 0.35rem 0 !important;
+}
+[data-testid="stChatMessage"] [data-testid="stCaptionContainer"] {
+  opacity: 0.65 !important;
+  font-size: 0.78rem !important;
+}
+[data-testid="stChatInput"] {
+  border: 1px solid #e5e7eb !important;
+  border-radius: 16px !important;
+  background-color: #ffffff !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06) !important;
+  max-width: 820px !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
+}
+[data-testid="stChatInput"] textarea {
+  color: #1f2937 !important;
+  font-weight: 450 !important;
+  background-color: #ffffff !important;
+}
+[data-testid="stChatInput"] textarea::placeholder {
+  color: #9ca3af !important;
+  font-weight: 450 !important;
+}
+</style>
+""",
     unsafe_allow_html=True,
 )
-st.markdown("---")
+
+_USER_AVATAR = "👤"
+_ASSISTANT_AVATAR = AURIX_LOGO_URL
 
 
 @st.cache_resource(show_spinner=False)
 def _aurix_core(_cache_token: str):
-    import API_unified
+    """Warm aurix_core + catalog. Cache token busts on .env/core mtime — no importlib.reload."""
     import aurix_core
     from catalog_runtime import bootstrap_catalog
 
-    importlib.reload(API_unified)  # re-read JEV_* and Azure vars from .env
-    importlib.reload(aurix_core)
     try:
         bootstrap_catalog()
     except Exception:  # noqa: BLE001
@@ -231,78 +721,167 @@ def _aurix_core(_cache_token: str):
 _cache_tok = _aurix_cache_token()
 if st.session_state.get("_aurix_cache_token") != _cache_tok:
     st.session_state["_aurix_cache_token"] = _cache_tok
-    st.session_state.last_output = None
 
-if "last_question" not in st.session_state:
-    st.session_state.last_question = ""
-if "last_output" not in st.session_state:
-    st.session_state.last_output = None
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+if "chat_sessions" not in st.session_state:
+    st.session_state.chat_sessions = []
 
-question = st.text_input("🔍 Enter your question:", placeholder="Ask about your data...")
+def _start_background_core_warm(cache_token: str) -> None:
+    """Warm core/catalog off the UI thread AFTER first paint is scheduled."""
+    if globals().get("_AURIX_BG_WARM_STARTED"):
+        return
+    globals()["_AURIX_BG_WARM_STARTED"] = True
 
-run_query = st.button("🚀 Get Answer") and question
-
-if run_query:
-    st.session_state.last_question = question
-    with st.spinner("🔍 Working on your question…"):
+    def _warm() -> None:
         try:
-            core = _aurix_core(_aurix_cache_token())
-            final_output = core.get_final_answer(question)
-            st.session_state.last_output = final_output
-        except Exception as exc:  # noqa: BLE001
-            st.session_state.last_output = None
-            st.error(
-                "The pipeline stopped before finishing. Check the terminal for details. "
-                f"Error: {exc}"
-            )
-            st.stop()
+            # Prefer process singleton (same as worker) so ODBC warm is shared.
+            _get_aurix_core_for_worker()
+            # Also populate Streamlit cache for Refresh Data / UI helpers.
+            _aurix_core(cache_token)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            _CORE_WARM_DONE.set()
 
-final_output = st.session_state.last_output
-if final_output:
-    q_for_log = question or st.session_state.get("last_question") or ""
-    if run_query:
-        core = _aurix_core(_aurix_cache_token())
-        from API_unified import AZURE_SQL_EVAL_LOG_ENABLED
+    threading.Thread(
+        target=_warm, daemon=True, name="aurix-core-warm"
+    ).start()
 
-        if AZURE_SQL_EVAL_LOG_ENABLED and q_for_log and not core.log_evaluation_to_sql(final_output, q_for_log):
-            st.warning(
-                "Answer ready — evaluation log could not be saved to Azure SQL (ODBC). Check terminal logs."
-            )
 
-    show_thought = _show_thought_process_panel(final_output)
-    if show_thought:
-        col1, col2 = st.columns([3, 2])
+with st.sidebar:
+    st.image(AURIX_LOGO_URL, width=48)
+    st.markdown("**AURIX**")
+    if st.button("➕ New Chat", use_container_width=True):
+        _clear_chat_session()
+        st.rerun()
+    if st.button("🔄 Refresh Data", use_container_width=True):
+        try:
+            core_ref = _aurix_core(_aurix_cache_token())
+            core_ref.clear_answer_cache()
+            from cache_manager import purge_disk_cache
+
+            purge_disk_cache()
+            st.toast("Cache cleared — next answers use fresh database data.")
+        except Exception:  # noqa: BLE001
+            st.toast("Could not refresh cache.")
+        st.rerun()
+    st.divider()
+    st.caption("Chat history")
+    if st.session_state.messages:
+        st.markdown(f"• {_chat_title_from_messages()}")
     else:
-        col1 = st.container()
+        st.markdown("_No messages yet_")
 
-    with col1:
-        st.subheader("📋 Final Answer")
-        _render_answer_blocks(final_output)
+st.markdown(
+    "### AURIX — Unified Retrieval & Intelligence",
+)
 
-    if show_thought:
-        icons = {"Analysis Type": "🔧", "Database Used": "🗃️", "Reasoning": "💡"}
-        with col2:
-            with st.expander("🤖 **AI Thought Process**", expanded=False):
-                for label, value in _thought_process_lines(final_output):
-                    icon = icons.get(label, "")
-                    st.markdown(f"**{icon} {label}:** {value}")
+# After chrome is scheduled: warm core/catalog in background (never block first paint).
+_start_background_core_warm(_cache_tok)
 
-    st.markdown("---")
+_last_user_q = ""
+for _msg_idx, message in enumerate(st.session_state.messages):
+    role = str(message.get("role") or "assistant")
+    if role == "user":
+        _last_user_q = _ui_text(message.get("content"))
+    avatar = _USER_AVATAR if role == "user" else _ASSISTANT_AVATAR
+    with st.chat_message(role, avatar=avatar):
+        if role == "assistant" and message.get("output"):
+            _render_assistant_body(
+                message["output"],
+                msg_idx=_msg_idx,
+                question=_last_user_q,
+            )
+        else:
+            from ui_sanitize import sanitize_user_visible
 
-    if final_output.get("query"):
-        with st.expander("📜 Query & Explanation", expanded=False):
-            st.code(final_output.get("query", "N/A"), language="sql")
-            query_explanation = final_output.get("query_explanation", "").strip()
-            if query_explanation and "takes query as input" not in query_explanation.lower():
-                st.markdown(f"**📖 Query Explanation:** {query_explanation}")
-            else:
-                st.markdown("**📖 Query Explanation:** No additional details available.")
+            st.markdown(sanitize_user_visible(_ui_text(message.get("content"))))
 
-    if final_output.get("python_code"):
-        with st.expander("🐍 Python Code & Execution", expanded=False):
-            st.code(final_output.get("python_code", ""), language="python")
-            python_code_explanation = final_output.get("python_code_explanation", "").strip()
-            if python_code_explanation and "takes query as input" not in python_code_explanation.lower():
-                st.markdown(f"**📚 Code Explanation:** {python_code_explanation}")
-            else:
-                st.markdown("**📚 Code Explanation:** No additional details available.")
+pending_q = _pending_user_question()
+if pending_q:
+    # ChatGPT-feel: paint Thinking first, then submit job (core warm is off UI thread).
+    try:
+        from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
+
+        thinking_label = USER_PROGRESS_LABELS.get(
+            STAGE_UNDERSTANDING, "Thinking..."
+        )
+        # Reuse in-flight status if job already exists; else optimistic Thinking.
+        _prior = st.session_state.get("_pipeline_job")
+        status_label = (
+            str(_prior.get("status") or thinking_label)
+            if isinstance(_prior, dict)
+            else thinking_label
+        )
+
+        def _status_from_event(ev: dict, job_ref: dict) -> None:
+            if ev.get("kind") != "progress":
+                return
+            stage = str(ev.get("stage") or "")
+            label = USER_PROGRESS_LABELS.get(stage)
+            if label:
+                job_ref["status"] = label
+
+        with st.chat_message("assistant", avatar=_ASSISTANT_AVATAR):
+            with st.status(status_label, expanded=True) as run_status:
+                st.caption("Working on your question…")
+                job = _ensure_pipeline_job(pending_q)
+                if not job.get("status"):
+                    job["status"] = thinking_label
+                fut = job.get("future")
+                if fut is not None and fut.done():
+                    fresh_output = _poll_pipeline_job(
+                        job,
+                        on_progress=lambda ev: _status_from_event(ev, job),
+                    )
+                else:
+                    fresh_output = _poll_pipeline_job(
+                        job,
+                        on_progress=lambda ev: _status_from_event(ev, job),
+                    )
+                if fresh_output is None:
+                    run_status.update(
+                        label=str(job.get("status") or status_label),
+                        state="running",
+                    )
+                else:
+                    run_status.update(
+                        label="Complete", state="complete", expanded=False
+                    )
+        if fresh_output is None:
+            st.rerun()
+        else:
+            assistant_text = _assistant_text_from_output(fresh_output)
+            st.session_state.messages.append(
+                {
+                    "role": "assistant",
+                    "content": assistant_text,
+                    "output": fresh_output,
+                }
+            )
+            _append_chat_turn(pending_q, fresh_output)
+            _clear_pipeline_job()
+            st.rerun()
+    except Exception:  # noqa: BLE001
+        import traceback
+
+        _clear_pipeline_job()
+        try:
+            from jev_trace import trace_stdout
+
+            trace_stdout(traceback.format_exc()[-2000:])
+        except Exception:  # noqa: BLE001
+            pass
+        st.error(
+            "I encountered an unexpected issue while processing this. Please try again."
+        )
+        st.stop()
+
+if prompt := st.chat_input("Ask about your data…", key="aurix_chat_input"):
+    # Instant UI: append user turn and rerun so Thinking… paints before work starts.
+    _clear_pipeline_job()
+    st.session_state.messages.append({"role": "user", "content": prompt})
+    st.rerun()

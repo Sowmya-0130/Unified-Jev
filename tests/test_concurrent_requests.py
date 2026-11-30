@@ -16,7 +16,7 @@ def test_five_concurrent_requests_no_cross_talk(monkeypatch):
     seen: dict[str, str] = {}
     lock = threading.Lock()
 
-    def _fake(question: str) -> dict:
+    def _fake(question: str, **kwargs) -> dict:
         q = str(question)
         with lock:
             seen[q] = threading.current_thread().name

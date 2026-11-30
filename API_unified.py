@@ -1,6 +1,6 @@
 """
 API_unified.py — loads all secrets from .env and exposes them as Python variables.
-Every other module imports from here: main.py, config.py, metadata.py, graph_config.py
+Every other module imports from here: main.py, metadata.py, graph_config.py
 """
 
 import os
@@ -74,13 +74,21 @@ elif "gpt-5" in (GPT4_LLM_MODEL_DEPLOYMENT_NAME or "").lower():
     AZURE_LLM_TEMPERATURE = 1.0
 else:
     AZURE_LLM_TEMPERATURE = 0.1
+_auron = _env("AURIX_NETWORK_CALL_TIMEOUT_S")
+AURIX_NETWORK_CALL_TIMEOUT_S = max(0.25, float(_auron)) if _auron else 30.0
+_sg_to = _env("SQL_GENERATOR_TIMEOUT_S")
+SQL_GENERATOR_TIMEOUT_S = max(
+    AURIX_NETWORK_CALL_TIMEOUT_S,
+    float(_sg_to) if _sg_to else 30.0,
+)
 AZURE_LLM_REQUEST_TIMEOUT = _env_int("AZURE_LLM_REQUEST_TIMEOUT", 120)
 _llm_req_s = _env("LLM_REQUEST_TIMEOUT_S")
 LLM_REQUEST_TIMEOUT_S = max(10, int(_llm_req_s)) if _llm_req_s else AZURE_LLM_REQUEST_TIMEOUT
 _req_timeout = _env("REQUEST_TIMEOUT_S")
 REQUEST_TIMEOUT_S = max(60, int(_req_timeout)) if _req_timeout else 600
 REQUEST_LOCK_WAIT_S = max(5, _env_int("REQUEST_LOCK_WAIT_S", 30))
-AZURE_LLM_MAX_RETRIES = _env_int("AZURE_LLM_MAX_RETRIES", 2)
+AZURE_LLM_MAX_RETRIES = max(0, _env_int("AZURE_LLM_MAX_RETRIES", 3))
+AZURE_LLM_RETRY_BASE_MS = max(250, _env_int("AZURE_LLM_RETRY_BASE_MS", 1000))
 
 
 def _parse_llm_price_per_1k(raw: str | None) -> list[float] | None:
@@ -182,8 +190,43 @@ LLM_RESPONSE_CACHE_DIR = _env("LLM_RESPONSE_CACHE_DIR") or ".cache"
 
 _bench_tol = _env("BENCH_CORRECTNESS_REL_TOLERANCE")
 BENCH_CORRECTNESS_REL_TOLERANCE = float(_bench_tol) if _bench_tol else 0.05
-SQL_MAX_REPAIR_ROUNDS = max(1, _env_int("SQL_MAX_REPAIR_ROUNDS", 2))
+SQL_MAX_REPAIR_ROUNDS = max(1, _env_int("SQL_MAX_REPAIR_ROUNDS", 1))
+SQL_MAX_GENERATION_ATTEMPTS = max(2, _env_int("SQL_MAX_GENERATION_ATTEMPTS", 2))
 SQL_FEW_SHOT_ENABLED = _env_bool("SQL_FEW_SHOT_ENABLED", True)
+SQL_INTENT_JUDGE_ENABLED = _env_bool("SQL_INTENT_JUDGE_ENABLED", True)
+SQL_INTENT_JUDGE_USE_LLM = _env_bool("SQL_INTENT_JUDGE_USE_LLM", True)
+SQL_INTENT_JUDGE_LLM_TIMEOUT_S = max(
+    0.5,
+    float(_env("SQL_INTENT_JUDGE_LLM_TIMEOUT_S") or "5.0"),
+)
+SQL_INTENT_JUDGE_LLM_DEPLOYMENT = _env("SQL_INTENT_JUDGE_LLM_DEPLOYMENT")
+ENTITY_EXTRACTOR_USE_LLM = _env_bool("ENTITY_EXTRACTOR_USE_LLM", True)
+ENTITY_EXTRACTOR_LLM_TIMEOUT_S = max(
+    0.4,
+    float(_env("ENTITY_EXTRACTOR_LLM_TIMEOUT_S") or "2.0"),
+)
+ENTITY_EXISTENCE_PROBE_ENABLED = _env_bool("ENTITY_EXISTENCE_PROBE_ENABLED", True)
+# Hard wall for live entity vocab/hit probes (fail-open). Keeps UX snappy.
+ENTITY_PROBE_WALL_S = max(0.2, _env_float("ENTITY_PROBE_WALL_S", 2.0))
+ENTITY_PROBE_MAX_TABLES = max(1, min(24, _env_int("ENTITY_PROBE_MAX_TABLES", 6)))
+# Per-query cap for probes only (main SQL keeps SQL_QUERY_TIMEOUT_S).
+ENTITY_PROBE_QUERY_TIMEOUT_S = max(
+    0.5, _env_float("ENTITY_PROBE_QUERY_TIMEOUT_S", 8.0)
+)
+# One extra probe wall when first pass times out (Cycle 72).
+ENTITY_PROBE_RETRY_WALL_S = max(
+    0.5, _env_float("ENTITY_PROBE_RETRY_WALL_S", 4.0)
+)
+# Cap first+retry probe budget (Cycle 73).
+ENTITY_PROBE_TOTAL_WALL_S = max(
+    1.0, _env_float("ENTITY_PROBE_TOTAL_WALL_S", 6.0)
+)
+# Catalog-driven Architect allowlist size when entity hits are empty.
+SCHEMA_CANDIDATE_TOP_K = max(2, min(24, _env_int("SCHEMA_CANDIDATE_TOP_K", 8)))
+# Ungrounded Architect catalog: ranked top-K (not blind-8, not full ~159).
+ARCHITECT_UNGBOUNDED_TOP_K = max(
+    8, min(120, _env_int("ARCHITECT_UNGBOUNDED_TOP_K", 40))
+)
 SQL_FEW_SHOT_MAX = max(0, min(8, _env_int("SQL_FEW_SHOT_MAX", 3)))
 SQL_FEW_SHOT_BANK_VERSION = max(1, _env_int("SQL_FEW_SHOT_BANK_VERSION", 1))
 _sql_reasoning = (_env("SQL_GENERATOR_REASONING_EFFORT") or "low").strip()
@@ -197,8 +240,13 @@ _accept_fail_rate = _env("ACCEPT_FAIL_RATE_MAX")
 ACCEPT_FAIL_RATE_MAX = float(_accept_fail_rate) if _accept_fail_rate else 0.25
 ACCEPT_MIN_ROWS_BEFORE_RATE = max(3, _env_int("ACCEPT_MIN_ROWS_BEFORE_RATE", 8))
 SQL_CATALOG_TTL_SEC = max(60, _env_int("SQL_CATALOG_TTL_SEC", 3600))
-SCHEMA_LINK_TOP_K = max(1, _env_int("SCHEMA_LINK_TOP_K", 8))
+SCHEMA_LINK_TOP_K = max(1, min(2, _env_int("SCHEMA_LINK_TOP_K", 2)))
+SQL_GROUNDING_LIVE_ENABLED = _env_bool("SQL_GROUNDING_LIVE_ENABLED", True)
+SQL_LIST_TOP_N = max(1, min(1000, _env_int("SQL_LIST_TOP_N", 100)))
+INSIGHT_PREVIEW_MAX_ROWS = max(1, min(100, _env_int("INSIGHT_PREVIEW_MAX_ROWS", 20)))
 SQL_DEFAULT_SCHEMA = _env("SQL_DEFAULT_SCHEMA") or "dbo"
+_s1_to = _env("S1_SAFETY_TIMEOUT_S")
+S1_SAFETY_TIMEOUT_S = max(0.2, float(_s1_to) if _s1_to else 0.8)
 SQL_CATALOG_MIN_TABLES = max(10, _env_int("SQL_CATALOG_MIN_TABLES", 40))
 
 # AutoGen SQLite runtime log — off by default (writing info.db makes Streamlit reload mid-chat).
@@ -248,9 +296,11 @@ JEV_TIMEOUT_MS = max(100, int(_jev_timeout)) if _jev_timeout else 1500
 JEV_RETRY_MAX = max(0, _env_int("JEV_RETRY_MAX", 3))
 JEV_RETRY_BASE_MS = max(50, _env_int("JEV_RETRY_BASE_MS", 500))
 JEV_MAX_CONCURRENCY = max(1, _env_int("JEV_MAX_CONCURRENCY", 2))
+LLM_MAX_CONCURRENT = max(1, _env_int("LLM_MAX_CONCURRENT", 5))
 JEV_SHADOW_MODE = _env_bool("JEV_SHADOW_MODE", False)
 PRESTAGE_PARALLEL_ENABLED = _env_bool("PRESTAGE_PARALLEL_ENABLED", True)
-PRESTAGE_WALL_S = max(1.0, float(_env_int("PRESTAGE_WALL_S", 8)))
+_prestage_wall = _env("PRESTAGE_WALL_S")
+PRESTAGE_WALL_S = max(0.5, float(_prestage_wall)) if _prestage_wall else 8.0
 PRESTAGE_MAX_WORKERS = max(2, _env_int("PRESTAGE_MAX_WORKERS", 5))
 _prestage_arm = _env("PRESTAGE_ARM_TIMEOUT_S")
 PRESTAGE_ARM_TIMEOUT_S = float(_prestage_arm) if _prestage_arm else 0.0
@@ -259,6 +309,7 @@ ASYNC_POSTCHECKS_TIMEOUT_S = max(1.0, float(_env_int("ASYNC_POSTCHECKS_TIMEOUT_S
 MERGE_NODE_ENABLED = _env_bool("MERGE_NODE_ENABLED", True)
 MERGE_NODE_TIMEOUT_S = max(0.5, float(_env_int("MERGE_NODE_TIMEOUT_S", 5)))
 MERGE_NODE_MODEL = (_env("MERGE_NODE_MODEL") or "").strip() or None
+BOTH_DOCS_LEG_TIMEOUT_S = max(3.0, float(_env_int("BOTH_DOCS_LEG_TIMEOUT_S", 10)))
 
 # Per-step toggles (all default False — existing LLM is always the fallback)
 JEV_ROUTING_ENABLED       = _env_bool("JEV_ROUTING_ENABLED",        False)  # S4
@@ -283,7 +334,18 @@ SAFETY_JEV_BLOCK_HIGH = float(_s1_block) if _s1_block else 0.85
 JEV_S2_CLARITY_ENABLED    = _env_bool("JEV_S2_CLARITY_ENABLED",     False)
 JEV_S3_CACHE_ENABLED      = _env_bool("JEV_S3_CACHE_ENABLED",       False)
 JEV_S3_CACHE_VERSION      = (_env("JEV_S3_CACHE_VERSION") or "").strip()
-STREAMING_ENABLED         = _env_bool("STREAMING_ENABLED", False)
+# Bump to invalidate poison semantic-cache rows (Cycle 76).
+PIPELINE_CACHE_EPOCH = (_env("PIPELINE_CACHE_EPOCH") or "c90").strip() or "c90"
+SEMANTIC_CACHE_ENABLED    = _env_bool("SEMANTIC_CACHE_ENABLED", True)
+SEMANTIC_CACHE_DB_PATH    = (_env("SEMANTIC_CACHE_DB_PATH") or "").strip()
+_ttl_h = _env("SEMANTIC_CACHE_TTL_HOURS")
+SEMANTIC_CACHE_TTL_HOURS  = float(_ttl_h) if _ttl_h else 24.0
+AZURE_SEARCH_TOP_K        = max(1, _env_int("AZURE_SEARCH_TOP_K", 3))
+SEMANTIC_ANSWER_MAX_TOKENS = max(64, _env_int("SEMANTIC_ANSWER_MAX_TOKENS", 500))
+STREAMING_ENABLED         = _env_bool("STREAMING_ENABLED", True)
+# Prefer Insight LLM so answers sound like ChatGPT/Claude (template = fallback).
+# Template-first for simple SQL; set true only to force GPT Insight on every SQL answer.
+INSIGHT_LLM_PREFERRED     = _env_bool("INSIGHT_LLM_PREFERRED", False)
 JEV_S5_MODEL_ROUTER_ENABLED = _env_bool("JEV_S5_MODEL_ROUTER_ENABLED", False)
 JEV_S6_SQL_GUARD_ENABLED  = _env_bool("JEV_S6_SQL_GUARD_ENABLED",   False)
 JEV_S7_SQL_RESULT_ENABLED = _env_bool("JEV_S7_SQL_RESULT_ENABLED",  False)
@@ -294,6 +356,7 @@ JEV_S11_RERANKER_ENABLED  = _env_bool("JEV_S11_RERANKER_ENABLED",   False)
 JEV_S12_NOT_FOUND_ENABLED = _env_bool("JEV_S12_NOT_FOUND_ENABLED",  False)
 JEV_S13_CRITIC_ENABLED    = _env_bool("JEV_S13_CRITIC_ENABLED",     False)
 JEV_S14_OUTPUT_GUARD_ENABLED = _env_bool("JEV_S14_OUTPUT_GUARD_ENABLED", False)
+# Optional offline ingest flag retained for .env compatibility (module removed).
 JEV_S15_INGEST_TRIAGE_ENABLED = _env_bool("JEV_S15_INGEST_TRIAGE_ENABLED", False)
 
 # Fast/cheap LLM deployment for simple queries (Step 5); empty = disable model switching

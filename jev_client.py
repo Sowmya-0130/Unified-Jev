@@ -57,11 +57,18 @@ def _get_jev_config():
     return JEV_API_KEY, JEV_API_BASE, JEV_MODEL
 
 
+def _http_timeout_s() -> float:
+    from API_unified import AURIX_NETWORK_CALL_TIMEOUT_S, JEV_TIMEOUT_MS
+
+    jev_s = max(0.1, float(JEV_TIMEOUT_MS) / 1000.0)
+    cap_s = max(0.1, float(AURIX_NETWORK_CALL_TIMEOUT_S))
+    return min(jev_s, cap_s)
+
+
 def _http_client() -> httpx.Client:
     global _jev_http
     if _jev_http is None:
-        from API_unified import JEV_TIMEOUT_MS
-        _jev_http = httpx.Client(timeout=max(0.1, JEV_TIMEOUT_MS / 1000.0))
+        _jev_http = httpx.Client(timeout=_http_timeout_s())
     return _jev_http
 
 
@@ -187,17 +194,32 @@ def _jev_post(state: str, questions: dict) -> dict | None:
     base_ms = float(JEV_RETRY_BASE_MS)
     last_exc: Exception | None = None
 
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
+    from network_wall import network_call_timeout_s
+
+    def _one_post():
+        with _jev_slot():
+            return _http_client().post(
+                f"{JEV_API_BASE}/v1/systemone",
+                headers={
+                    "Authorization": f"Bearer {JEV_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={"model": JEV_MODEL, "state": state, "questions": questions},
+            )
+
+    wall_s = network_call_timeout_s()
+
     for attempt in range(max_attempts):
+        ex = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jev_post")
         try:
-            with _jev_slot():
-                resp = _http_client().post(
-                    f"{JEV_API_BASE}/v1/systemone",
-                    headers={
-                        "Authorization": f"Bearer {JEV_API_KEY}",
-                        "Content-Type": "application/json",
-                    },
-                    json={"model": JEV_MODEL, "state": state, "questions": questions},
-                )
+            fut = ex.submit(_one_post)
+            try:
+                resp = fut.result(timeout=wall_s)
+            except FuturesTimeout:
+                fut.cancel()
+                _last_jev_failure = "timeout"
+                raise httpx.TimeoutException(f"JEV POST exceeded {wall_s}s")
             if resp.status_code == 429:
                 wait_s = _parse_retry_after(resp) or (base_ms / 1000.0 * (2**attempt))
                 _last_jev_failure = "http:429"
@@ -251,6 +273,8 @@ def _jev_post(state: str, questions: dict) -> dict | None:
                 time.sleep(base_ms / 1000.0 * (2**attempt))
                 continue
             break
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
     if last_exc and not _last_jev_failure:
         _last_jev_failure = "error"
     return None

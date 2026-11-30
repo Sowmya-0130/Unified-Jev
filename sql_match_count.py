@@ -59,7 +59,7 @@ def count_from_result_payload(sql_out: str, executed_sql: str) -> int | None:
     except json.JSONDecodeError:
         return None
     if not isinstance(data, list) or not data:
-        return None
+        return 0 if raw in ("[]", "") else None
     if len(data) != 1 or not isinstance(data[0], dict):
         return None
     row: dict[str, Any] = data[0]
@@ -69,6 +69,14 @@ def count_from_result_payload(sql_out: str, executed_sql: str) -> int | None:
                 return int(val)
             except (TypeError, ValueError):
                 pass
+    # Aggregate-only row with all NULL metrics ⇒ no matching filters.
+    metric_keys = [
+        k
+        for k in row
+        if re.search(r"(amount|total|sum|avg|count|qty|quantity)", str(k), re.I)
+    ]
+    if metric_keys and all(row.get(k) is None for k in metric_keys):
+        return 0
     return None
 
 

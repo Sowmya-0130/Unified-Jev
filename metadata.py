@@ -156,11 +156,20 @@ def _fetch_dataframe_readonly_inner(sql: str):
             conn = pyodbc.connect(_build_odbc_str(), autocommit=True)
             try:
                 cursor = conn.cursor()
-                cursor.execute(sql)
-                rows = cursor.fetchall()
-                columns = [col[0] for col in cursor.description] if cursor.description else []
+                try:
+                    cursor.execute(sql)
+                    rows = cursor.fetchall()
+                    columns = [col[0] for col in cursor.description] if cursor.description else []
+                finally:
+                    try:
+                        cursor.close()
+                    except Exception:  # noqa: BLE001
+                        pass
             finally:
-                conn.close()
+                try:
+                    conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
             return pd.DataFrame.from_records(rows, columns=columns)
         except Exception as exc:  # noqa: BLE001
             if isinstance(exc, TimeoutError):
@@ -182,14 +191,18 @@ def _fetch_dataframe_readonly_inner(sql: str):
     raise last_err
 
 
-def fetch_dataframe_readonly(sql: str):
-    """Read-only SELECT; hard-capped by SQL_QUERY_TIMEOUT_S."""
+def fetch_dataframe_readonly(sql: str, *, timeout_s: float | None = None):
+    """
+    Read-only SELECT; hard-capped by timeout_s or SQL_QUERY_TIMEOUT_S.
+    Probes pass a shorter timeout_s (ENTITY_PROBE_QUERY_TIMEOUT_S).
+    """
     from concurrent.futures import ThreadPoolExecutor
     from concurrent.futures import TimeoutError as FuturesTimeout
 
     from API_unified import SQL_QUERY_TIMEOUT_S as _sql_deadline_s
 
-    deadline = max(1.0, float(_sql_deadline_s))
+    using_default = timeout_s is None
+    deadline = max(0.5, float(timeout_s) if timeout_s is not None else float(_sql_deadline_s))
     pool = ThreadPoolExecutor(max_workers=1)
     fut = pool.submit(_fetch_dataframe_readonly_inner, sql)
     try:
@@ -199,12 +212,31 @@ def fetch_dataframe_readonly(sql: str):
             fut.cancel()
         if hasattr(pool, "shutdown"):
             pool.shutdown(wait=False, cancel_futures=True)
-        raise TimeoutError(
-            f"SQL query exceeded SQL_QUERY_TIMEOUT_S ({_sql_deadline_s}s)"
-        ) from exc
+        if using_default:
+            msg = f"SQL query exceeded SQL_QUERY_TIMEOUT_S ({deadline}s)"
+        else:
+            msg = f"SQL query exceeded timeout ({deadline}s)"
+        raise TimeoutError(msg) from exc
     finally:
         if hasattr(pool, "shutdown") and not getattr(pool, "_shutdown", False):
             pool.shutdown(wait=False, cancel_futures=True)
+
+
+def fetch_dataframe_readonly_probe(sql: str, *, deadline: float | None = None):
+    """
+    Probe-only fetch: min(ENTITY_PROBE_QUERY_TIMEOUT_S, remaining wall to deadline).
+    """
+    import time
+
+    from API_unified import ENTITY_PROBE_QUERY_TIMEOUT_S
+
+    cap = float(ENTITY_PROBE_QUERY_TIMEOUT_S)
+    if deadline is not None:
+        remaining = float(deadline) - time.perf_counter()
+        if remaining < 0.2:
+            raise TimeoutError("entity probe wall exhausted")
+        cap = min(cap, remaining)
+    return fetch_dataframe_readonly(sql, timeout_s=cap)
 
 
 def recreate_sql_engine() -> None:

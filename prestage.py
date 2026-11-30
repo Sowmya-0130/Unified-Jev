@@ -38,10 +38,53 @@ def _run_s1(question: str) -> tuple[dict[str, Any] | None, float, str]:
     t0 = time.perf_counter()
     try:
         from jev_client import jev_safety_check
-        from jev_trace import jev_timed
+        from jev_trace import jev_timed, trace_stdout
+        from network_wall import AgentTurnTimeout, run_wall_bounded
 
-        out = jev_timed("S1", lambda: jev_safety_check(question))
-        return out, (time.perf_counter() - t0) * 1000, "ok"
+        from API_unified import S1_SAFETY_TIMEOUT_S
+
+        # Hard cap: skip S1 if it would exceed 1.5s (or configured S1_SAFETY_TIMEOUT_S).
+        s1_wall = min(1.5, float(S1_SAFETY_TIMEOUT_S))
+        try:
+            out = jev_timed(
+                "S1",
+                lambda: run_wall_bounded(
+                    lambda: jev_safety_check(question),
+                    timeout_s=s1_wall,
+                ),
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+            if elapsed_ms > 1500:
+                trace_stdout(
+                    f"S1 took {elapsed_ms:.0f}ms (>1500) — skipping safety, continuing"
+                )
+                return (
+                    {
+                        "is_toxic": 0.0,
+                        "is_injection": 0.0,
+                        "has_pii": 0.0,
+                        "block": False,
+                        "source": "s1_slow_skip",
+                    },
+                    elapsed_ms,
+                    "skipped",
+                )
+            return out, elapsed_ms, "ok"
+        except (AgentTurnTimeout, TimeoutError):
+            trace_stdout(
+                f"Safety timeout (>{s1_wall:.1f}s) — continuing pipeline (s1_timeout_allow)"
+            )
+            return (
+                {
+                    "is_toxic": 0.0,
+                    "is_injection": 0.0,
+                    "has_pii": 0.0,
+                    "block": False,
+                    "source": "s1_timeout_allow",
+                },
+                (time.perf_counter() - t0) * 1000,
+                "timeout",
+            )
     except Exception:  # noqa: BLE001
         return None, (time.perf_counter() - t0) * 1000, "error"
 
@@ -58,14 +101,15 @@ def _run_s4(question: str, schema_summary: str) -> tuple[S4Preflight | None, flo
 
 
 def _run_schema_link(question: str) -> tuple[str | None, float, str]:
-    from API_unified import SCHEMA_LINK_TOP_K
     from schema_linker import linked_schema_block
     from sql_catalog import get_catalog_readonly
 
     t0 = time.perf_counter()
     try:
+        # Full catalog context — Sql_Generator LLM chooses tables.
         block = linked_schema_block(
-            question, k=SCHEMA_LINK_TOP_K, catalog=get_catalog_readonly()
+            question,
+            catalog=get_catalog_readonly(),
         )
         return block, (time.perf_counter() - t0) * 1000, "ok"
     except Exception:  # noqa: BLE001
@@ -81,8 +125,15 @@ def _scan_answer_cache(
     if not JEV_S3_CACHE_ENABLED or not question:
         return None, (time.perf_counter() - t0) * 1000, "skipped"
     try:
-        if question in answer_cache:
-            hit = dict(answer_cache[question])
+        from aurix_core import answer_cache_lock
+
+        with answer_cache_lock():
+            if question in answer_cache:
+                hit = dict(answer_cache[question])
+            else:
+                hit = None
+            cached_items = list(answer_cache.items()) if hit is None else []
+        if hit is not None:
             from jev_s3_cache_version import cache_entry_valid
 
             if not cache_entry_valid(hit):
@@ -91,7 +142,7 @@ def _scan_answer_cache(
             return hit, (time.perf_counter() - t0) * 1000, "ok"
         from jev_client import jev_cache_intent_match
 
-        for cached_q, cached_resp in list(answer_cache.items()):
+        for cached_q, cached_resp in cached_items:
             try:
                 match = jev_cache_intent_match(question, cached_q)
                 if match.get("source") == "openjev" and float(match.get("is_match") or 0.0) > 0.85:
@@ -204,7 +255,8 @@ def run_prestage(
             *tasks,
         ]
 
-    with ThreadPoolExecutor(max_workers=PRESTAGE_MAX_WORKERS) as ex:
+    ex = ThreadPoolExecutor(max_workers=PRESTAGE_MAX_WORKERS)
+    try:
         futs = {name: ex.submit(fn) for name, fn in tasks}
         for name, fut in futs.items():
             remaining = deadline - time.perf_counter()
@@ -236,5 +288,7 @@ def run_prestage(
                 fut.cancel()
                 res.arm_status[name] = "error"
 
-    res.wall_ms = (time.perf_counter() - wall0) * 1000
-    return res
+        res.wall_ms = (time.perf_counter() - wall0) * 1000
+        return res
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)

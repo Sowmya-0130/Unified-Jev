@@ -38,3 +38,10 @@ def test_failed_pipeline_user_message_not_empty():
     detail = pipeline_failure_detail(question="How many clients in Europe?", last_sql_out=body)
     assert "validation" in detail.lower()
     assert "Europe" in detail
+
+
+def test_pipeline_failure_detail_redacts_email_in_question():
+    q = "Orders for notify-me@acme-corp.example in 2025"
+    detail = pipeline_failure_detail(question=q, last_sql_out='{"sql_pipeline_error": true}')
+    assert "notify-me@acme-corp.example" not in detail
+    assert "REDACTED" in detail.upper()

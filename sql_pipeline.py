@@ -203,7 +203,36 @@ def _extract_table_refs(
     return refs
 
 
+# Cycle 81: align with question_shape — any "by <dim>" is a breakdown
+# (by document type / by fund category), not only a fixed noun list.
+_BREAKDOWN_CUE_RE = re.compile(
+    r"\b("
+    r"each|per\s+\w+|for\s+each\s+\w+|in\s+each|"
+    r"breakdown|across|grouped|group\s+by|for\s+every|"
+    r"by\s+[A-Za-z][\w\-]*(?:\s+[A-Za-z][\w\-]*){0,3}"
+    r")\b",
+    re.I,
+)
+
+
+def question_expects_breakdown(question: str) -> bool:
+    """True when the user wants multiple rows (GROUP BY / list), not one scalar."""
+    q = question or ""
+    if _BREAKDOWN_CUE_RE.search(q):
+        return True
+    # Mirror question_shape Cycle 77 generic by-<token>.
+    try:
+        from question_shape import detect_question_shape
+
+        return detect_question_shape(q) == "breakdown"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _question_expects_scalar_aggregate(question: str) -> bool:
+    """True for single-number totals — NOT for 'each/per/by category' breakdowns."""
+    if question_expects_breakdown(question):
+        return False
     q = (question or "").lower()
     return any(
         phrase in q
@@ -247,14 +276,32 @@ def _select_column_names(sql: str) -> set[str]:
     return {c for c in cols if c and c.lower() not in _SQL_KEYWORDS}
 
 
+def _maybe_cap_list_sql(normalized: str, question: str | None) -> str:
+    if not question:
+        return normalized
+    from sql_list_guard import inject_sql_server_top, needs_list_row_cap
+
+    try:
+        from API_unified import SQL_LIST_TOP_N
+
+        top_n = int(SQL_LIST_TOP_N)
+    except Exception:  # noqa: BLE001
+        top_n = 100
+    if needs_list_row_cap(question, normalized):
+        return inject_sql_server_top(normalized, top_n)
+    return normalized
+
+
 def validate_sql(
     sql: str,
     catalog: SqlCatalog | None = None,
     *,
     question: str | None = None,
 ) -> SqlValidationResult:
+    from sql_safety import normalize_agent_sql_identifiers
+
     catalog = catalog or get_catalog()
-    raw = (sql or "").strip()
+    raw = normalize_agent_sql_identifiers((sql or "").strip())
     try:
         from sqlglot_validate import validate_with_sqlglot
 
@@ -334,6 +381,7 @@ def validate_sql(
             if resolved_bracketed:
                 pattern = re.compile(r"\bdbo\." + re.escape(tbl) + r"\b", re.IGNORECASE)
                 normalized = pattern.sub(resolved_bracketed, raw).rstrip(";")
+                normalized = _maybe_cap_list_sql(normalized, question)
                 return SqlValidationResult(True, normalized_sql=normalized)
             if len(canonicals) > 1:
                 return SqlValidationResult(
@@ -406,6 +454,7 @@ def validate_sql(
                 flags=re.IGNORECASE,
             )
     normalized = apply_canonical_identifiers(normalized, catalog)
+    normalized = _maybe_cap_list_sql(normalized, question)
     return SqlValidationResult(True, normalized_sql=normalized)
 
 

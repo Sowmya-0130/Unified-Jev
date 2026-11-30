@@ -48,6 +48,18 @@ def test_safety_jev_unavailable_copy():
     assert "unavailable" in (out.get("llm_answer") or "").lower()
 
 
+def test_sql_fast_fail_user_copy():
+    out = apply_exit_fields(
+        "sql_fast_fail",
+        question="q",
+        context={"last_sql_out": "Invalid column name 'cnt'"},
+    )
+    msg = (out.get("query_answer") or "").lower()
+    assert "rephrasing" in msg or "columns" in msg
+    assert "cnt" not in msg
+    assert out.get("Reasoning") == "sql_fast_fail"
+
+
 def test_pipeline_sql_exit_uses_friendly_message():
     out = apply_exit_fields(
         "pipeline_sql_exit",

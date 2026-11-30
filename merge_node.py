@@ -88,12 +88,16 @@ def _grounding_check(question: str, final_text: str, docs: DocsOutput) -> tuple[
 def _llm_synthesis(question: str, db: DbOutput, docs: DocsOutput) -> tuple[str, list[str]] | None:
     import aurix_core as core
     from agent_runner import agent_llm_turn
+    from data_profile import redact_pii_in_text
 
+    db_text, _ = redact_pii_in_text(str(db.text or "(none)"))
+    docs_text, _ = redact_pii_in_text(str(docs.text or "(none)"))
+    q_safe, _ = redact_pii_in_text(str(question or ""))
     prompt = (
         f"{_load_prompt()}\n\n"
-        f"Question: {question}\n"
-        f"DB output:\n{db.text or '(none)'}\n\n"
-        f"Documentation output:\n{docs.text or '(none)'}\n"
+        f"Question: {q_safe}\n"
+        f"DB output:\n{db_text}\n\n"
+        f"Documentation output:\n{docs_text}\n"
     )
     raw = agent_llm_turn(core.Insight_Generator, prompt, sender=core.user_proxy)
     parsed = _parse_llm_json(raw)
@@ -163,10 +167,10 @@ def synthesize(
             llm_answer="",
         )
 
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(_llm_synthesis, question, db_output, docs_output)
-            parsed = fut.result(timeout=float(MERGE_NODE_TIMEOUT_S))
+        fut = pool.submit(_llm_synthesis, question, db_output, docs_output)
+        parsed = fut.result(timeout=float(MERGE_NODE_TIMEOUT_S))
         if parsed:
             final_text, sources = parsed
             grounded, conf = _grounding_check(question, final_text, docs_output)
@@ -187,9 +191,11 @@ def synthesize(
                     llm_answer=docs_text,
                 )
     except FuturesTimeout:
-        pass
+        parsed = None
     except Exception:  # noqa: BLE001
-        pass
+        parsed = None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     final = _concat_fallback(db_text, docs_text)
     try:

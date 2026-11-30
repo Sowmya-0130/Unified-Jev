@@ -13,6 +13,16 @@ _EMPTY_MARKERS = (
     "no orders",
     "no records",
     "empty",
+    "couldn't find",
+    "could not find",
+    "couldn't pin",
+    "could not pin",
+    "nothing matched",
+    "no match",
+    "happy to dig",
+    "looked that up",
+    "matching rows",
+    "rephrase",
 )
 
 _NUM_RE = re.compile(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?")
@@ -40,16 +50,19 @@ def allowed_numbers_for_question(question: str) -> set[float]:
 
 def empty_answer_acceptable(answer: str, question: str) -> bool:
     """
-    PASS when empty phrasing is present and every numeric literal in the answer
-    is allowed (from question / time window) or is zero (count placeholder).
+    PASS when every numeric literal is allowed (question/time) or zero, AND
+    either empty phrasing is present or a zero total is stated.
     """
     al = (answer or "").lower()
-    if not any(m in al for m in _EMPTY_MARKERS):
-        return False
     allowed = allowed_numbers_for_question(question)
-    for n in _nums(answer):
-        if n == 0.0:
+    nums = _nums(answer)
+    for n in nums:
+        if n == 0.0 or n in allowed:
             continue
-        if n not in allowed:
-            return False
-    return True
+        return False
+    if any(m in al for m in _EMPTY_MARKERS):
+        return True
+    # ChatGPT-style zero aggregate: "... is **0.0**" (plus maybe "2 months").
+    if any(n == 0.0 for n in nums):
+        return True
+    return False

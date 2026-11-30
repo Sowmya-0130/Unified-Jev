@@ -74,18 +74,31 @@ def _return_insight(groupchat):
     return Insight_Generator
 
 
-def _emit_template_insight(groupchat, sql_out: str) -> bool:
+def _emit_template_insight(
+    groupchat,
+    sql_out: str,
+    *,
+    require_schema: bool = True,
+    question: str | None = None,
+    columns: list | None = None,
+) -> bool:
     """Append grounded Insight JSON from SQL rows when template applies; skip Insight LLM."""
     from answer_template import build_insight_from_sql_result
-    from jev_trace import get_executed_sqls
+    from jev_trace import get_executed_sqls, get_request_question, set_request_question
 
+    # Ensure worker TLS has the question (empty → format falls back to all columns).
+    q = (question or "").strip() or (get_request_question() or "").strip()
+    if q and not (get_request_question() or "").strip():
+        set_request_question(q)
     executed = (get_executed_sqls() or [""])[-1]
-    payload = build_insight_from_sql_result(sql_out, executed)
+    payload = build_insight_from_sql_result(
+        sql_out, executed, question=q or None, columns=columns
+    )
     if not payload:
         return False
     from sql_pipeline import validate_insight_schema
 
-    if validate_insight_schema(payload):
+    if require_schema and validate_insight_schema(payload):
         return False
     groupchat.messages.append(
         {
@@ -189,6 +202,26 @@ def sql_generator_llm_config() -> dict:
     return cfg
 
 
+def intent_judge_llm_config() -> dict:
+    """Fast semantic SQL intent audit (separate timeout / optional cheap deployment)."""
+    from API_unified import (
+        FAST_LLM_DEPLOYMENT_NAME,
+        SQL_INTENT_JUDGE_LLM_DEPLOYMENT,
+        SQL_INTENT_JUDGE_LLM_TIMEOUT_S,
+    )
+
+    entry = dict(_llm_entry)
+    dep = (SQL_INTENT_JUDGE_LLM_DEPLOYMENT or FAST_LLM_DEPLOYMENT_NAME or "").strip()
+    if dep:
+        entry["model"] = dep
+        entry["azure_deployment"] = dep
+    return {
+        "config_list": [entry],
+        "temperature": AZURE_LLM_TEMPERATURE,
+        "timeout": SQL_INTENT_JUDGE_LLM_TIMEOUT_S,
+    }
+
+
 def sync_sql_generator_llm_from_shared() -> None:
     """Keep Sql_Generator deployment/endpoint in sync after azure refresh."""
     try:
@@ -212,6 +245,25 @@ def sync_sql_generator_llm_from_shared() -> None:
         if "price" in src:
             dst["price"] = list(src["price"])
         Sql_Generator.llm_config["timeout"] = llm_config.get("timeout")
+        ij_dst = Intent_Judge.llm_config["config_list"][0]
+        ij_dst.update(
+            {
+                k: dst[k]
+                for k in (
+                    "model",
+                    "azure_deployment",
+                    "api_type",
+                    "base_url",
+                    "api_key",
+                    "api_version",
+                    "max_retries",
+                )
+                if k in dst
+            }
+        )
+        if "price" in dst:
+            ij_dst["price"] = list(dst["price"])
+        Intent_Judge.llm_config.update(intent_judge_llm_config())
     except Exception:  # noqa: BLE001
         pass
 
@@ -226,9 +278,42 @@ def apply_llm_response_cache_setting() -> None:
         llm_config["cache"] = None
 
 
+def _emit_cache_hit_response(cached: dict) -> dict:
+    from jev_trace import (
+        finalize_agent_timeline,
+        persist_request_trace,
+        print_latency_summary,
+        record_termination,
+        snapshot,
+    )
+    from pii_output import apply_pii_redaction
+
+    try:
+        from jev_trace import trace_stdout
+
+        trace_stdout("[AURIX] Cache HIT - returning instantly")
+    except Exception:  # noqa: BLE001
+        pass
+    record_termination("cache_hit")
+    finalize_agent_timeline()
+    out = dict(cached)
+    trace = snapshot()
+    print_latency_summary(trace.get("latency"))
+    persist_request_trace(trace.get("latency"))
+    out["jev_trace"] = trace
+    try:
+        from llm_telemetry import attach_usage_to_response
+
+        attach_usage_to_response(out, trace)
+    except Exception:  # noqa: BLE001
+        pass
+    return apply_pii_redaction(out)
+
+
 def clear_answer_cache() -> None:
     global _answer_cache
-    _answer_cache.clear()
+    with _CACHE_LOCK:
+        _answer_cache.clear()
 
 
 apply_llm_response_cache_setting()
@@ -509,6 +594,16 @@ Sql_Generator = AssistantAgent(
     system_message=SQL_GENERATOR_BASE + "\n(Schema linked at request time.)\n",
     max_consecutive_auto_reply=3,
     llm_config=sql_generator_llm_config(),
+    human_input_mode="NEVER",
+)
+
+from intent_judge import INTENT_JUDGE_SYSTEM
+
+Intent_Judge = AssistantAgent(
+    name="Intent_Judge",
+    system_message=INTENT_JUDGE_SYSTEM or "You audit SQL intent. Output JSON only.",
+    max_consecutive_auto_reply=1,
+    llm_config=intent_judge_llm_config(),
     human_input_mode="NEVER",
 )
 
@@ -871,6 +966,14 @@ llm_answer_maker = AssistantAgent(
 )
 
 
+def apply_semantic_answer_llm_limits() -> None:
+    from API_unified import SEMANTIC_ANSWER_MAX_TOKENS
+
+    llm_answer_maker.llm_config["max_tokens"] = SEMANTIC_ANSWER_MAX_TOKENS
+
+
+apply_semantic_answer_llm_limits()
+
 
 critic_agent = AssistantAgent(
     name="critic_agent",
@@ -974,7 +1077,14 @@ async def extract_context(question: str = None, vector_weight: float = 0.5, grap
         return {}
 
     async def fetch_vector_context():
-        vector_query = VectorizedQuery(vector=generate_embeddings(question, client, Embedding_Model), k_nearest_neighbors=3, fields="embedding")
+        from API_unified import AZURE_SEARCH_TOP_K
+
+        _top = int(AZURE_SEARCH_TOP_K)
+        vector_query = VectorizedQuery(
+            vector=generate_embeddings(question, client, Embedding_Model),
+            k_nearest_neighbors=_top,
+            fields="embedding",
+        )
         results = search_client.search(
             search_text=None,
             vector_queries=[vector_query],
@@ -983,7 +1093,7 @@ async def extract_context(question: str = None, vector_weight: float = 0.5, grap
             semantic_configuration_name='my-semantic-config',
             query_caption="extractive",
             query_answer="extractive",
-            top=3
+            top=_top,
         )
         return [result["content"] for result in results]
 
@@ -1152,6 +1262,20 @@ def db_execute_query(query: str = None, db_name: str = None) -> str:
 
         _out = run_sql_with_retry(_run, attempts=AZURE_SQL_ODBC_RETRIES)
         bump_sql_attempt()
+        # Fallback: derive match_row_count from COUNT/Order_Count / null aggregates
+        # when the pre-filter COUNT(*) probe was skipped or failed.
+        try:
+            from jev_trace import get_match_row_count
+            from sql_match_count import count_from_result_payload
+
+            if get_match_row_count() is None:
+                _inline = count_from_result_payload(_out, query)
+                if _inline is not None:
+                    record_match_row_count(_inline)
+                    if _inline == 0:
+                        return "[]"
+        except Exception:  # noqa: BLE001
+            pass
         return _out
     except TimeoutError as te:
         _out = str(te)
@@ -2045,9 +2169,16 @@ def log_evaluation_to_sql(response: dict, question: str) -> bool:
         return False
 
 
+import threading
+
 # Module-level answer cache for S3 semantic de-duplication (bounded LRU)
 _answer_cache: dict = {}  # {question_str: response_dict}
 _CACHE_MAX = 100          # keep last 100 unique answers in memory
+_CACHE_LOCK = threading.Lock()
+
+
+def answer_cache_lock() -> threading.Lock:
+    return _CACHE_LOCK
 
 try:
     from llm_telemetry import install as _install_llm_telemetry
@@ -2057,13 +2188,58 @@ except Exception:  # noqa: BLE001
     pass
 
 
-import threading
-
 _GROUPCHAT_LOCK = threading.Lock()
 
 
-def get_final_answer(question):
-    return _get_final_answer_impl(question)
+def get_final_answer(question, *, progress_callback=None, chat_history=None):
+    try:
+        return _get_final_answer_impl(
+            question,
+            progress_callback=progress_callback,
+            chat_history=chat_history,
+        )
+    except Exception as exc:  # noqa: BLE001
+        import traceback
+
+        from jev_trace import finalize_agent_timeline, persist_request_trace, print_latency_summary, record_termination, snapshot
+
+        try:
+            from jev_trace import trace_stdout
+
+            trace_stdout(
+                "pipeline_unexpected_error — "
+                + "".join(traceback.format_exception_only(type(exc), exc))[:500]
+            )
+            trace_stdout(traceback.format_exc()[-1800:])
+        except Exception:  # noqa: BLE001
+            pass
+        record_termination("pipeline_unexpected_error", error=type(exc).__name__)
+        try:
+            finalize_agent_timeline()
+            tr = snapshot()
+            print_latency_summary(tr.get("latency"))
+            persist_request_trace(tr.get("latency"))
+        except Exception:  # noqa: BLE001
+            tr = snapshot()
+        from pipeline_exits import resolve_exit
+
+        from pii_output import apply_pii_redaction
+
+        out = apply_pii_redaction(
+            resolve_exit(
+                "pipeline_unexpected_error",
+                question=question,
+                context={"error_type": type(exc).__name__},
+                base={"jev_trace": tr if "tr" in locals() else snapshot()},
+            )
+        )
+        try:
+            from llm_telemetry import attach_usage_to_response
+
+            attach_usage_to_response(out, out.get("jev_trace") or {})
+        except Exception:  # noqa: BLE001
+            pass
+        return out
 
 
 def _get_final_answer_impl(
@@ -2072,6 +2248,8 @@ def _get_final_answer_impl(
     both_nested: bool = False,
     both_leg: str | None = None,
     safety_parent_request_id: str | None = None,
+    progress_callback=None,
+    chat_history=None,
 ):
     global client, _AZURE_CHAT_PROBE_DONE, _AZURE_CHAT_PROBE_ERROR
 
@@ -2091,32 +2269,53 @@ def _get_final_answer_impl(
         summarize_chat_agents,
     )
 
-    request_id = _jev_trace_reset()
-    from jev_trace import set_request_question
+    from jev_trace import (
+        emit_user_progress,
+        get_progress_callback_for_parent,
+        set_progress_callback,
+        set_request_question,
+    )
+    from progress_ui import STAGE_UNDERSTANDING, STAGE_SYNTHESIS
     from request_state import ensure_guard_request_id
 
-    set_request_question(question)
+    request_id = _jev_trace_reset()
+    if both_nested and safety_parent_request_id:
+        progress_callback = progress_callback or get_progress_callback_for_parent(
+            safety_parent_request_id
+        )
+    elif progress_callback is not None:
+        set_progress_callback(progress_callback)
+    # Instant UX: signal UI + terminal before any ODBC / cache / catalog work.
     try:
         from jev_trace import trace_stdout
 
+        trace_stdout("[AURIX] Pipeline started - Parsing intent...")
         qprev = (question or "").strip().replace("\n", " ")[:72]
         trace_stdout(f"started — {qprev!r}")
     except Exception:  # noqa: BLE001
         pass
+    if not both_nested:
+        emit_user_progress(STAGE_UNDERSTANDING)
+    set_request_question(question)
     _reset_sql_loop_guard(request_id)
     ensure_guard_request_id(request_id)
-    from API_unified import ORCHESTRATOR
-
     from catalog_runtime import bootstrap_catalog
 
     try:
         bootstrap_catalog()
     except Exception:  # noqa: BLE001
         pass
-    if ORCHESTRATOR == "groupchat":
-        with _GROUPCHAT_LOCK:
-            groupchat.messages.clear()
-    else:
+    if not both_nested:
+        try:
+            from cache_manager import lookup as semantic_cache_lookup
+
+            _cached = semantic_cache_lookup(question)
+            if _cached:
+                return _emit_cache_hit_response(_cached)
+        except Exception:  # noqa: BLE001
+            pass
+    from API_unified import ORCHESTRATOR
+    with _GROUPCHAT_LOCK:
         groupchat.messages.clear()
 
     from concurrent.futures import ThreadPoolExecutor
@@ -2149,6 +2348,20 @@ def _get_final_answer_impl(
     except Exception:  # noqa: BLE001
         pass
     _jev_s1 = _pre.jev_s1
+    if _jev_s1 is None and _pre.arm_status.get("s1") in ("timeout", "wall_timeout"):
+        try:
+            from jev_trace import trace_stdout
+
+            trace_stdout("Safety timeout — continuing pipeline (s1_timeout_allow)")
+        except Exception:  # noqa: BLE001
+            pass
+        _jev_s1 = {
+            "is_toxic": 0.0,
+            "is_injection": 0.0,
+            "has_pii": 0.0,
+            "block": False,
+            "source": "s1_timeout_allow",
+        }
     if not _pre.data_profile_refreshed:
         try:
             from data_profile import load_data_profile
@@ -2190,6 +2403,8 @@ def _get_final_answer_impl(
             record_termination(termination_reason)
         elif resp.get("Reasoning") == "JEV S2: query below clarity threshold":
             record_termination("jev_s2_clarity_block")
+        elif resp.get("semantic_cache_hit") or termination_reason == "cache_hit":
+            record_termination("cache_hit")
         elif resp.get("jev_cache_hit"):
             record_termination("jev_s3_cache_hit")
         elif _pipe is not None:
@@ -2245,9 +2460,26 @@ def _get_final_answer_impl(
         print_latency_summary(trace.get("latency"))
         persist_request_trace(trace.get("latency"))
         resp["jev_trace"] = trace
+        try:
+            from llm_telemetry import attach_usage_to_response
+
+            attach_usage_to_response(resp, trace)
+        except Exception:  # noqa: BLE001
+            pass
         from pii_output import apply_pii_redaction
 
-        return apply_pii_redaction(resp)
+        out = apply_pii_redaction(resp)
+        if not both_nested and question and not out.get("semantic_cache_hit"):
+            try:
+                from cache_manager import should_store, store
+
+                if should_store(
+                    out, termination_reason=termination_reason, question=question
+                ):
+                    store(question, out)
+            except Exception:  # noqa: BLE001
+                pass
+        return out
 
     if both_nested and safety_parent_request_id and not _inherited_nested_safety:
         from safety_exit import response_for_safety_block
@@ -2287,9 +2519,12 @@ def _get_final_answer_impl(
         set_jev_route(_s4.route, _s4.next_agent)
 
     def _wants_both_independent() -> bool:
-        from dual_route import infer_dual_route
+        from dual_route import coerce_sql_only_route, infer_dual_route
 
         if both_nested:
+            return False
+        # Cycle 77: pure SQL metrics → never Both (even if S4 marked Both).
+        if coerce_sql_only_route(question, "Both-independent"):
             return False
         if infer_dual_route(question) == "Both-independent":
             return True
@@ -2298,6 +2533,7 @@ def _get_final_answer_impl(
             and _s4.handled
             and _s4.route
             and str(_s4.route).startswith("Both")
+            and not coerce_sql_only_route(question, str(_s4.route))
         )
 
     if _wants_both_independent():
@@ -2310,6 +2546,7 @@ def _get_final_answer_impl(
             choice="Both-independent",
             skip_llm="both_parallel",
         )
+        emit_user_progress(STAGE_SYNTHESIS)
         _both = both_independent_answer(question, parallel=True, parent_request_id=request_id)
         return _finish_trace(_both, termination_reason="both_independent")
 
@@ -2320,8 +2557,12 @@ def _get_final_answer_impl(
     except Exception:  # noqa: BLE001
         pass
 
+    import copy
+
+    _request_llm_config = copy.deepcopy(llm_config)
+
     with setup_step("azure_openai_refresh"):
-        endpoint, client = refresh_azure_openai_runtime(llm_config)
+        endpoint, client = refresh_azure_openai_runtime(_request_llm_config)
         sync_sql_generator_llm_from_shared()
 
     if AZURE_OPENAI_PROBE_BEFORE_CHAT:
@@ -2334,7 +2575,11 @@ def _get_final_answer_impl(
                 api_version=llm_config["config_list"][0].get("api_version", ""),
                 base_url=endpoint,
                 deployment=llm_config["config_list"][0].get("azure_deployment", ""),
-                    timeout_sec=min(30.0, float(AZURE_LLM_REQUEST_TIMEOUT)),
+                    timeout_sec=min(
+                        float(AURIX_NETWORK_CALL_TIMEOUT_S),
+                        30.0,
+                        float(AZURE_LLM_REQUEST_TIMEOUT),
+                    ),
                 )
                 _AZURE_CHAT_PROBE_DONE = True
         _probe_err = _AZURE_CHAT_PROBE_ERROR
@@ -2403,7 +2648,9 @@ def _get_final_answer_impl(
     if JEV_S3_CACHE_ENABLED and not _pre.cache_scan_complete:
         from jev_client import jev_cache_intent_match
 
-        for _cq, _cr in list(_answer_cache.items()):
+        with _CACHE_LOCK:
+            _cache_items = list(_answer_cache.items())
+        for _cq, _cr in _cache_items:
             try:
                 _cm = jev_cache_intent_match(question, _cq)
                 if _cm["source"] == "openjev" and _cm.get("is_match", 0.0) > 0.85:
@@ -2417,17 +2664,24 @@ def _get_final_answer_impl(
             except Exception:  # noqa: BLE001
                 pass
 
-    # --- S5: Dynamic LLM model router (simple queries → fast/cheap model) ---
-    _original_model = llm_config["config_list"][0].get("model")
     if JEV_S5_MODEL_ROUTER_ENABLED and FAST_LLM_DEPLOYMENT_NAME:
         try:
             from jev_client import jev_model_complexity
+
             _comp = jev_model_complexity(question)
-            if _comp["source"] == "openjev" and _comp["complexity"] == "simple" and _comp["confidence"] >= 0.70:
-                llm_config["config_list"][0]["model"]             = FAST_LLM_DEPLOYMENT_NAME
-                llm_config["config_list"][0]["azure_deployment"]  = FAST_LLM_DEPLOYMENT_NAME
+            if (
+                _comp["source"] == "openjev"
+                and _comp["complexity"] == "simple"
+                and _comp["confidence"] >= 0.70
+            ):
+                _request_llm_config["config_list"][0]["model"] = FAST_LLM_DEPLOYMENT_NAME
+                _request_llm_config["config_list"][0]["azure_deployment"] = (
+                    FAST_LLM_DEPLOYMENT_NAME
+                )
         except Exception as _e:  # noqa: BLE001
-            import logging; logging.getLogger(__name__).warning("JEV S5 model router failed: %s", _e)
+            import logging
+
+            logging.getLogger(__name__).warning("JEV S5 model router failed: %s", _e)
 
     from API_unified import ORCHESTRATOR
 
@@ -2453,6 +2707,7 @@ def _get_final_answer_impl(
                     finish=_finish_trace,
                     base_response=response,
                     trace_t0=_trace_t0,
+                    chat_history=chat_history,
                 )
 
             _pipe_pool = ThreadPoolExecutor(max_workers=1)
@@ -2495,11 +2750,21 @@ def _get_final_answer_impl(
                     "llm_answer": response.get("llm_answer") or "",
                 }
         if JEV_S3_CACHE_ENABLED and question and not response.get("jev_cache_hit"):
-            if len(_answer_cache) >= _CACHE_MAX:
-                _answer_cache.pop(next(iter(_answer_cache)), None)
+            from cache_manager import should_store
             from jev_s3_cache_version import stamp_cache_entry
+            from jev_trace import get_termination
 
-            _answer_cache[question] = stamp_cache_entry(dict(response))
+            _term = None
+            try:
+                _term_obj = get_termination()
+                _term = (_term_obj or {}).get("reason") if isinstance(_term_obj, dict) else None
+            except Exception:  # noqa: BLE001
+                _term = None
+            if should_store(response, termination_reason=_term, question=question):
+                with _CACHE_LOCK:
+                    if len(_answer_cache) >= _CACHE_MAX:
+                        _answer_cache.pop(next(iter(_answer_cache)), None)
+                    _answer_cache[question] = stamp_cache_entry(dict(response))
         if JEV_S14_OUTPUT_GUARD_ENABLED:
             try:
                 from jev_client import jev_output_guard
@@ -2746,12 +3011,17 @@ def _get_final_answer_impl(
 
     # --- S3: Populate semantic answer cache for future intent-match hits ---
     if JEV_S3_CACHE_ENABLED and question:
-        if len(_answer_cache) >= _CACHE_MAX:
-            # Evict oldest entry (FIFO)
-            _answer_cache.pop(next(iter(_answer_cache)), None)
+        from cache_manager import should_store
         from jev_s3_cache_version import stamp_cache_entry
+        from jev_trace import get_termination
 
-        _answer_cache[question] = stamp_cache_entry(dict(response))
+        _term_obj = get_termination() or {}
+        _term = str(_term_obj.get("reason") or "") or None
+        if should_store(response, termination_reason=_term, question=question):
+            with _CACHE_LOCK:
+                if len(_answer_cache) >= _CACHE_MAX:
+                    _answer_cache.pop(next(iter(_answer_cache)), None)
+                _answer_cache[question] = stamp_cache_entry(dict(response))
 
     # --- S14: OpenJev output PII / data-leak guard (+0.08s, blocks sensitive leaks) ---
     if JEV_S14_OUTPUT_GUARD_ENABLED:

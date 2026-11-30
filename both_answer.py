@@ -1,7 +1,8 @@
 """Both-independent answers: SQL + document paths (sequential; merged response)."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import re
+from concurrent.futures import ThreadPoolExecutor
 
 from dual_route import split_both_question
 
@@ -34,9 +35,67 @@ def _semantic_part(question: str, *, parent_request_id: str) -> dict:
     )
 
 
-def _extract_sql_metric(sql_resp: dict) -> str:
+_SQL_FAIL_MARKERS = (
+    "couldn't pin down exact numbers",
+    "could not pin down exact numbers",
+    "i couldn't find",
+    "no matching rows",
+    "couldn't find any matching rows",
+    "entity not found",
+    "rephrase or add a bit more detail",
+)
+
+
+def _sql_answer_is_failure(text: str) -> bool:
+    """Cycle 83: honest/exit stubs are not real SQL metrics."""
+    t = (text or "").strip().lower()
+    if not t:
+        return True
+    if any(m in t for m in _SQL_FAIL_MARKERS):
+        return True
+    # Pure "Did you mean" with no metric body after it.
+    if t.startswith("did you mean") or t.startswith("_did you mean"):
+        body = re.sub(r"(?is)_?did you mean:.*?_\s*", "", text or "").strip()
+        if not body or any(m in body.lower() for m in _SQL_FAIL_MARKERS):
+            return True
+    return False
+
+
+def _soft_db_failure_note(sql_resp: dict) -> str:
+    """
+    Cycle 85: when SQL leg fails but docs succeed, keep a short Database Insights
+    note so Combined is not docs-only silence.
+    """
+    searched = sql_resp.get("searched_tables")
+    if not isinstance(searched, list):
+        searched = []
+        # Exit / nested payloads sometimes stash under final_answer extras.
+        fa = sql_resp.get("final_answer")
+        if isinstance(fa, dict) and isinstance(fa.get("searched_tables"), list):
+            searched = fa.get("searched_tables") or []
+    checked = [str(t).strip() for t in searched if str(t).strip()]
+    base = (
+        "I couldn't find matching numbers for that in the database."
+    )
+    if not checked:
+        return base
+    shown = ", ".join(checked[:4])
+    return (
+        f"{base} "
+        f"(Checked: {shown}"
+        + ("…" if len(checked) > 4 else "")
+        + ".)"
+    )
+
+
+def _extract_sql_metric(sql_resp: dict, *, allow_soft_failure: bool = False) -> str:
     sql_fa = sql_resp.get("final_answer") or {}
-    return (sql_fa.get("query_answer") or sql_resp.get("query_answer") or "").strip()
+    raw = (sql_fa.get("query_answer") or sql_resp.get("query_answer") or "").strip()
+    if _sql_answer_is_failure(raw):
+        if allow_soft_failure:
+            return _soft_db_failure_note(sql_resp)
+        return ""
+    return raw
 
 
 def _extract_document_answer(sem_resp: dict) -> str:
@@ -76,9 +135,28 @@ def _note_conflicting_doc_windows(text: str) -> str:
     return t
 
 
+def _docs_leg_is_empty(text: str) -> bool:
+    """Cycle 77: hide empty/not-enough-info doc sections from Combined UI."""
+    t = (text or "").strip().lower()
+    if not t:
+        return True
+    markers = (
+        "do not have enough information",
+        "don't have enough information",
+        "not enough information",
+        "no relevant documents",
+        "could not find enough information",
+        "i don't know",
+    )
+    return any(m in t for m in markers)
+
+
 def merge_both_responses(question: str, sql_resp: dict, sem_resp: dict) -> dict:
-    q_ans = _extract_sql_metric(sql_resp)
     l_ans = _note_conflicting_doc_windows(_extract_document_answer(sem_resp))
+    if _docs_leg_is_empty(l_ans):
+        l_ans = ""
+    # Cycle 85: with docs present, keep soft DB note instead of blanking SQL fail.
+    q_ans = _extract_sql_metric(sql_resp, allow_soft_failure=bool(l_ans))
     from API_unified import MERGE_NODE_ENABLED
     from merge_node import DbOutput, DocsOutput, synthesize
 
@@ -99,7 +177,9 @@ def merge_both_responses(question: str, sql_resp: dict, sem_resp: dict) -> dict:
         )
         q_ans = mr.query_answer or q_ans
         l_ans = mr.final_text if mr.merge_strategy == "llm_synthesis" else l_ans
-        if mr.merge_strategy == "llm_synthesis":
+        if _docs_leg_is_empty(str(l_ans or "")):
+            l_ans = ""
+        if mr.merge_strategy == "llm_synthesis" and l_ans:
             sections = [
                 {
                     "kind": "merged",
@@ -133,9 +213,12 @@ def merge_both_responses(question: str, sql_resp: dict, sem_resp: dict) -> dict:
     if merged_extra.get("merge_strategy") == "llm_synthesis":
         llm_out = sections[0]["body"] if sections and sections[0].get("kind") == "merged" else l_ans
 
+    from response_ui import TYPE_COMBINED
+
     merged = {
         "initial_question": question,
         "analysis_type": "Both-independent",
+        "response_type": TYPE_COMBINED,
         "query_answer": q_ans,
         "llm_answer": llm_out,
         "final_answer": {"query_answer": q_ans, "llm_answer": llm_out},
@@ -202,11 +285,69 @@ def both_independent_answer(
         sem_resp = _semantic_part(question, parent_request_id=parent_request_id)
         return merge_both_responses(question, sql_resp, sem_resp)
 
+    from concurrent.futures import FIRST_COMPLETED, wait
+
+    from jev_trace import emit_partial_answer, trace_stdout
+    from response_ui import (
+        PARTIAL_DOCS_NOTE,
+        PARTIAL_SQL_NOTE,
+        TYPE_COMBINED,
+        TYPE_DOCUMENTS,
+    )
+
+    sql_resp = None
+    sem_resp = None
     with ThreadPoolExecutor(max_workers=2) as pool:
         fut_sql = pool.submit(_sql_part, question, parent_request_id=parent_request_id)
         fut_sem = pool.submit(_semantic_part, question, parent_request_id=parent_request_id)
-        sql_resp = fut_sql.result()
-        sem_resp = fut_sem.result()
+        pending = {fut_sql, fut_sem}
+        while pending:
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for fut in done:
+                if fut is fut_sql:
+                    sql_resp = fut.result()
+                    sql_body = _extract_sql_metric(sql_resp)
+                    if sql_body and fut_sem in pending:
+                        trace_stdout("Both-independent: SQL ready; yielding partial UI while docs continue")
+                        emit_partial_answer(
+                            {
+                                "query_answer": f"{sql_body}\n\n{PARTIAL_DOCS_NOTE}",
+                                "response_type": TYPE_COMBINED,
+                                "docs_pending": True,
+                                "analysis_type": "Both-independent",
+                            }
+                        )
+                else:
+                    sem_resp = fut.result()
+                    doc_body = _extract_document_answer(sem_resp)
+                    if doc_body and fut_sql in pending:
+                        trace_stdout(
+                            "Both-independent: docs ready; yielding partial UI while SQL continues"
+                        )
+                        emit_partial_answer(
+                            {
+                                "llm_answer": f"{doc_body}\n\n{PARTIAL_SQL_NOTE}",
+                                "query_answer": "",
+                                "response_type": TYPE_DOCUMENTS,
+                                "sql_pending": True,
+                                "analysis_type": "Both-independent",
+                            }
+                        )
+        sql_resp = sql_resp if sql_resp is not None else fut_sql.result()
+        sem_resp = sem_resp if sem_resp is not None else fut_sem.result()
     out = merge_both_responses(question, sql_resp, sem_resp)
-    out["jev_trace"]["latency"]["both_parallel"] = True
+    lat = dict(out.get("jev_trace", {}).get("latency") or {})
+    lat["both_parallel"] = True
+    sql_lat = (sql_resp.get("jev_trace") or {}).get("latency") or {}
+    sem_lat = (sem_resp.get("jev_trace") or {}).get("latency") or {}
+    lat["sql_total_ms"] = sql_lat.get("total_ms")
+    lat["semantic_total_ms"] = sem_lat.get("total_ms")
+    from jev_trace import recompute_latency_from_timeline
+
+    merged_tl = list(sql_lat.get("timeline") or []) + list(sem_lat.get("timeline") or [])
+    if merged_tl:
+        merged_tl.sort(key=lambda s: float(s.get("t_ms") or 0))
+        lat.update(recompute_latency_from_timeline(merged_tl))
+        lat["timeline"] = merged_tl
+    out.setdefault("jev_trace", {})["latency"] = lat
     return out
