@@ -414,6 +414,28 @@ def _run_pipeline_inner(
 
     kb = load_knowledge()
 
+    if dataset_pick and route == "SQL" and not kb.is_internal(dataset_pick):
+        stripped = strip_dataset_name_tokens(kb, question)
+        resp = _run_sql(kb, question, dataset_pick, stripped_q=stripped)
+        if resp.get("cannot_answer_from_tables"):
+            docs_score, docs_chunks = retrieve_docs(
+                kb, question, top=kb.settings.docs_top_k
+            )
+            status, answer, sources = answer_docs(
+                kb, question, chunks=docs_chunks, score=docs_score
+            )
+            if answer and not str(answer).lower().startswith("not found"):
+                resp = _response(
+                    status, answer, dataset=dataset_pick, extras={"sources": sources}
+                )
+            else:
+                resp = _response(
+                    Status.OUT_OF_SCOPE, user_safe_error("oos"), dataset=dataset_pick
+                )
+        if resp.get("status") == Status.OK.value:
+            _cache_put(ck, resp)
+        return resp
+
     # One docs retrieval early (score + chunks); reuse later
     docs_score, docs_chunks = retrieve_docs(kb, question, top=kb.settings.docs_top_k)
 

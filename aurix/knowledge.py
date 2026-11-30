@@ -12,6 +12,7 @@ from typing import Any
 import yaml
 
 from aurix.config import Settings, load_settings
+from aurix.normalize import norm_text, singular
 
 _GUESS_RE = re.compile(r"\s*\(guess\s*[—\-]\s*verify\)\s*", re.I)
 
@@ -31,6 +32,11 @@ class Knowledge:
     mtimes: dict[str, float] = field(default_factory=dict)
     _embed_cache: dict[str, list[float]] = field(default_factory=dict)
     _vo_cache: dict[str, set[str]] | None = None
+    _active_metadata_segments: dict[str, list[str]] | None = None
+    _metadata_term_owners: dict[str, set[str]] | None = None
+    _metadata_phrase_owners: dict[frozenset[str], set[str]] | None = None
+    _metadata_identifier_term_owners: dict[str, set[str]] | None = None
+    _metadata_identifier_phrase_owners: dict[frozenset[str], set[str]] | None = None
     table_cards: list[dict[str, Any]] = field(default_factory=list)
 
     def dataset_list(self) -> list[dict[str, Any]]:
@@ -59,6 +65,128 @@ class Knowledge:
                 continue
             out.append(t)
         return out
+
+    def active_metadata_segments(self) -> dict[str, list[str]]:
+        """Metadata text segments for active datasets, including table/column meanings."""
+        cached = self._active_metadata_segments
+        if cached is not None:
+            return cached
+        segments: dict[str, list[str]] = {}
+        for d in self.dataset_list():
+            ds_id = str(d.get("id") or "")
+            if not ds_id or self.is_internal(ds_id):
+                continue
+            parts: list[str] = []
+            for table in self.tables_for_dataset(ds_id):
+                schema, name = str(table.get("schema") or ""), str(table.get("name") or "")
+                parts.extend((schema, name, f"{schema}.{name}"))
+                parts.extend(self.columns_for_table(schema, name))
+                meaning = self.meaning_for(schema, name)
+                parts.append(str(meaning.get("one_row_means") or ""))
+                for bucket in ("measures", "dimensions", "column_meanings"):
+                    for item in meaning.get(bucket) or []:
+                        if isinstance(item, dict):
+                            parts.extend(str(item.get(key) or "") for key in ("column", "meaning"))
+            segments[ds_id] = [norm_text(part) for part in parts if norm_text(part)]
+        self._active_metadata_segments = segments
+        return segments
+
+    def metadata_dataset_match(self, question: str) -> str | None:
+        """Resolve a dataset only when a query term uniquely matches active metadata."""
+        owners = self._metadata_term_owners
+        phrase_owners = self._metadata_phrase_owners
+        identifier_term_owners = self._metadata_identifier_term_owners
+        identifier_phrase_owners = self._metadata_identifier_phrase_owners
+        if (
+            owners is None
+            or phrase_owners is None
+            or identifier_term_owners is None
+            or identifier_phrase_owners is None
+        ):
+            owners = {}
+            phrase_owners = {}
+            identifier_term_owners = {}
+            identifier_phrase_owners = {}
+
+            def add_phrases(
+                target: dict[frozenset[str], set[str]], ds_id: str, text: str
+            ) -> None:
+                tokens = [
+                    singular(token)
+                    for token in norm_text(text).split()
+                    if len(token) >= 3
+                ]
+                for size in (2, 3):
+                    for i in range(len(tokens) - size + 1):
+                        phrase = frozenset(tokens[i : i + size])
+                        if len(phrase) == size:
+                            target.setdefault(phrase, set()).add(ds_id)
+
+            for ds_id, segments in self.active_metadata_segments().items():
+                for segment in segments:
+                    tokens = segment.split()
+                    for token in set(singular(t) for t in tokens if len(t) >= 3):
+                        owners.setdefault(token, set()).add(ds_id)
+                    add_phrases(phrase_owners, ds_id, segment)
+            for d in self.dataset_list():
+                ds_id = str(d.get("id") or "")
+                if not ds_id or self.is_internal(ds_id):
+                    continue
+                identifiers: list[str] = []
+                for table in self.tables_for_dataset(ds_id):
+                    schema, name = str(table.get("schema") or ""), str(table.get("name") or "")
+                    identifiers.extend((schema, name, f"{schema}.{name}"))
+                    identifiers.extend(
+                        self.columns_for_table(schema, name)
+                    )
+                for identifier in identifiers:
+                    for token in norm_text(identifier).split():
+                        token = singular(token)
+                        if len(token) >= 3:
+                            identifier_term_owners.setdefault(token, set()).add(ds_id)
+                    add_phrases(identifier_phrase_owners, ds_id, identifier)
+            self._metadata_term_owners = owners
+            self._metadata_phrase_owners = phrase_owners
+            self._metadata_identifier_term_owners = identifier_term_owners
+            self._metadata_identifier_phrase_owners = identifier_phrase_owners
+
+        query_terms = {
+            singular(token)
+            for token in norm_text(question).split()
+            if len(token) >= 3
+        }
+        identifier_matches: set[str] = set()
+        has_ambiguous_identifier_match = False
+        identifier_match_sets = [
+            identifier_term_owners[token]
+            for token in query_terms
+            if token in identifier_term_owners
+        ] + [
+            identifier_phrase_owners[phrase]
+            for phrase in identifier_phrase_owners
+            if phrase <= query_terms
+        ]
+        for candidates in identifier_match_sets:
+            if len(candidates) == 1:
+                identifier_matches.update(candidates)
+            elif candidates:
+                has_ambiguous_identifier_match = True
+        if identifier_matches:
+            return next(iter(identifier_matches)) if len(identifier_matches) == 1 else None
+        if has_ambiguous_identifier_match:
+            return None
+
+        unique_owners = {
+            next(iter(owners[token]))
+            for token in query_terms
+            if token in owners and len(owners[token]) == 1
+        }
+        unique_owners.update(
+            next(iter(phrase_owners[phrase]))
+            for phrase in phrase_owners
+            if phrase <= query_terms and len(phrase_owners[phrase]) == 1
+        )
+        return next(iter(unique_owners)) if len(unique_owners) == 1 else None
 
     def allowed_table_keys(self, ds_id: str) -> set[str]:
         return {f"{t['schema']}.{t['name']}".lower() for t in self.tables_for_dataset(ds_id)}

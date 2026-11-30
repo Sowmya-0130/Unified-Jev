@@ -62,6 +62,11 @@ def strip_dataset_name_tokens(kb: Knowledge, question: str) -> str:
 
 def _out_of_scope_mentioned(kb: Knowledge, question: str) -> bool:
     qn = norm_text(question)
+    active_metadata = [
+        segment
+        for segments in kb.active_metadata_segments().values()
+        for segment in segments
+    ]
     in_scope = {
         norm_text(str(t.get("name") or ""))
         for d in kb.dataset_list()
@@ -73,6 +78,13 @@ def _out_of_scope_mentioned(kb: Knowledge, question: str) -> bool:
         for d in kb.dataset_list()
         if not kb.is_internal(d["id"])
         for t in kb.tables_for_dataset(d["id"])
+    }
+    in_scope |= {
+        norm_text(column)
+        for d in kb.dataset_list()
+        if not kb.is_internal(d["id"])
+        for t in kb.tables_for_dataset(d["id"])
+        for column in kb.columns_for_table(str(t.get("schema") or ""), str(t.get("name") or ""))
     }
     names: list[str] = []
     for d in kb.dataset_list():
@@ -88,6 +100,7 @@ def _out_of_scope_mentioned(kb: Knowledge, question: str) -> bool:
             p = norm_text(cand)
             if (
                 len(p.split()) >= 2
+                and not any(phrase_in(blob, p) for blob in active_metadata)
                 and not any(
                     s == p or s.endswith(" " + p) or p.endswith(" " + s)
                     for s in in_scope
@@ -212,7 +225,6 @@ def decide_dataset(
         docs_thr = float(kb.settings.docs_score_threshold or kb.settings.glossary_cosine_threshold)
 
         terms = _glossary_terms_in_question(kb, question)
-        q_vec = kb.embed_cached(question)
 
         for term in terms:
             cands = _measure_cands_for_term(kb, term)
@@ -220,6 +232,7 @@ def decide_dataset(
                 continue
             if docs_score is not None and docs_score >= docs_thr:
                 break  # document question -> DOCS branch below
+            q_vec = kb.embed_cached(question)
             vecs = kb.embed([kb.glossary_cand_text(c) for c in cands])
             scored = sorted(
                 ((cosine(q_vec, vecs[i]) if q_vec and vecs[i] else 0.0, str(c["dataset"]), c)
@@ -256,6 +269,15 @@ def decide_dataset(
                     stripped_question=stripped,
                     docs_score=docs_score,
                 )
+
+        metadata_dataset = kb.metadata_dataset_match(question)
+        if metadata_dataset:
+            return DatasetDecision(
+                kind="USE",
+                dataset=metadata_dataset,
+                stripped_question=stripped,
+                docs_score=docs_score,
+            )
 
         if docs_score is not None and docs_score >= docs_thr:
             return DatasetDecision(

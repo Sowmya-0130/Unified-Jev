@@ -829,11 +829,13 @@ def _ensure_pipeline_job(question: str) -> dict:
     from ui_event_bus import attach_queue
 
     session_key = _pipeline_session_key()
+    requested_dataset_pick = st.session_state.get("aurix_dataset_pick")
     with _JOB_LOCK:
         job = _ACTIVE_JOB.get(session_key)
         if (
             isinstance(job, dict)
             and job.get("question") == question
+            and job.get("dataset_pick") == requested_dataset_pick
             and job.get("future") is not None
         ):
             st.session_state._pipeline_job = job
@@ -842,6 +844,7 @@ def _ensure_pipeline_job(question: str) -> dict:
         if (
             isinstance(sess, dict)
             and sess.get("question") == question
+            and sess.get("dataset_pick") == requested_dataset_pick
             and sess.get("future") is not None
         ):
             _ACTIVE_JOB[session_key] = sess
@@ -853,7 +856,7 @@ def _ensure_pipeline_job(question: str) -> dict:
     attach_queue(ui_q)
     cache_token = _aurix_cache_token()
     history = _backend_chat_history()
-    dataset_pick = st.session_state.get("aurix_dataset_pick")
+    dataset_pick = st.session_state.pop("aurix_dataset_pick", None)
     ex = ThreadPoolExecutor(max_workers=1)
     worker_context = copy_context()
     fut = ex.submit(
@@ -866,6 +869,7 @@ def _ensure_pipeline_job(question: str) -> dict:
     )
     job = {
         "question": question,
+        "dataset_pick": dataset_pick,
         "future": fut,
         "executor": ex,
         "queue": ui_q,
