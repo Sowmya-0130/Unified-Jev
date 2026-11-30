@@ -9,6 +9,7 @@ from aurix.trace import get_trace
 
 _ChatFn = Callable[..., dict[str, Any]]
 _override: _ChatFn | None = None
+_CLIENT = None
 
 
 def set_chat_override(fn: _ChatFn | None) -> None:
@@ -17,7 +18,15 @@ def set_chat_override(fn: _ChatFn | None) -> None:
     _override = fn
 
 
+def warm_llm_client() -> None:
+    """Create the shared Azure client once at process start."""
+    _client()
+
+
 def _client():
+    global _CLIENT
+    if _CLIENT is not None:
+        return _CLIENT
     from openai import AzureOpenAI
     from API_unified import (
         AZURE_OPENAI_API_BASE,
@@ -25,11 +34,12 @@ def _client():
         AZURE_OPENAI_API_VERSION,
     )
 
-    return AzureOpenAI(
+    _CLIENT = AzureOpenAI(
         api_key=AZURE_OPENAI_API_KEY,
         api_version=AZURE_OPENAI_API_VERSION,
         azure_endpoint=(AZURE_OPENAI_API_BASE or "").rstrip("/"),
     )
+    return _CLIENT
 
 
 def _deployment() -> str:
@@ -53,6 +63,7 @@ def chat_json(
     agent: str = "llm",
     timeout_s: float = 45.0,
     max_tokens: int = 2000,
+    reasoning_effort: str | None = "low",
 ) -> dict[str, Any]:
     """Structured JSON chat. Counts every Azure request on the active Trace."""
     tr = get_trace()
@@ -77,20 +88,34 @@ def chat_json(
         "timeout": max(1.0, float(timeout_s)),
         "response_format": {"type": "json_object"},
     }
-    # Prefer low reasoning effort when the API accepts it.
-    try:
-        resp = client.chat.completions.create(
-            **kwargs, max_completion_tokens=int(max_tokens), reasoning_effort="low"
-        )
-    except TypeError:
+    resp = None
+    efforts = []
+    if reasoning_effort:
+        efforts.append(reasoning_effort)
+        if reasoning_effort != "low":
+            efforts.append("low")
+    for effort in efforts or [None]:
         try:
-            resp = client.chat.completions.create(
-                **kwargs, max_completion_tokens=int(max_tokens)
-            )
+            if effort:
+                resp = client.chat.completions.create(
+                    **kwargs,
+                    max_completion_tokens=int(max_tokens),
+                    reasoning_effort=effort,
+                )
+            else:
+                resp = client.chat.completions.create(
+                    **kwargs, max_completion_tokens=int(max_tokens)
+                )
+            break
+        except TypeError:
+            continue
         except Exception:
+            continue
+    if resp is None:
+        try:
             resp = client.chat.completions.create(**kwargs, max_tokens=int(max_tokens))
-    except Exception:
-        resp = client.chat.completions.create(**kwargs, max_tokens=int(max_tokens))
+        except Exception:
+            resp = client.chat.completions.create(**kwargs)
 
     usage = getattr(resp, "usage", None)
     tr.record_llm(

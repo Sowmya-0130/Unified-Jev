@@ -951,7 +951,8 @@ def jev_critic_check(question: str, answer: str, context_chunks: list) -> dict:
     """
     _fallback = {
         "is_faithful": 1.0, "no_hallucination": 1.0,
-        "ok": True, "concern": "", "source": "fallback",
+        "ok": False, "block": True, "unavailable": True,
+        "concern": "critic unavailable", "source": "fallback",
     }
     # Truncate context to avoid massive prompts
     ctx = "\n---\n".join((c or "")[:400] for c in (context_chunks or [])[:5])

@@ -1692,6 +1692,12 @@ def run_semantic_path(ctx: RequestContext, *, finish: Callable[..., dict]) -> di
     )
     ans = agent_llm_turn(core.llm_answer_maker, prompt, sender=core.user_proxy)
     ctx.append("llm_answer_maker", ans)
+    if not str(ans or "").strip():
+        from pipeline_exits import apply_exit_fields
+
+        fields = apply_exit_fields("pipeline_semantic_not_found", question=ctx.question)
+        base = build_response(fields, ctx.transcript, analysis_type="Semantic-based")
+        return finish(_attach_transcript(base, ctx), termination_reason="pipeline_semantic_not_found")
 
     from API_unified import JEV_S13_CRITIC_ENABLED
 

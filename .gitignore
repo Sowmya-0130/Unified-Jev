@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 .cache/
 .aurix/
+knowledge/cache/
 *.pyc
 info.db
 

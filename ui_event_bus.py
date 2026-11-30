@@ -2,23 +2,24 @@
 from __future__ import annotations
 
 import queue
+from contextvars import ContextVar
 from typing import Any
 
-_default: queue.SimpleQueue | None = None
+_default: ContextVar[queue.SimpleQueue | None] = ContextVar(
+    "aurix_ui_event_queue", default=None
+)
 
 
 def attach_queue(q: queue.SimpleQueue) -> None:
-    global _default
-    _default = q
+    _default.set(q)
 
 
 def detach_queue() -> None:
-    global _default
-    _default = None
+    _default.set(None)
 
 
 def push_progress(stage: str, partial: dict | None = None) -> None:
-    q = _default
+    q = _default.get()
     if q is None:
         return
     try:

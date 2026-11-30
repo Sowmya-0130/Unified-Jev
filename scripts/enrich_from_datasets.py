@@ -411,6 +411,13 @@ def build_glossary(
                 excluded_tables.add(str(ex).lower())
 
     prof_by = {f"{p['schema']}.{p['name']}".lower(): p for p in profiles}
+    table_to_dataset: dict[str, str] = {}
+    for ds in ds_doc.get("datasets") or []:
+        ds_id = str(ds.get("id") or "")
+        if not ds_id:
+            continue
+        for table in ds.get("tables") or []:
+            table_to_dataset[f"{table.get('schema')}.{table.get('name')}".lower()] = ds_id
 
     # Collect measure (and count-ID) candidates per table
     measure_pool: list[dict[str, Any]] = []
@@ -421,7 +428,7 @@ def build_glossary(
             continue
         if tkey.lower() in excluded_tables:
             continue
-        ds_id = meaning.get("dataset_id")
+        ds_id = table_to_dataset.get(tkey.lower())
         if not ds_id or ds_id not in ds_meta:
             continue
         if ds_meta[ds_id].get("internal") or ds_meta[ds_id].get("exclude_from_answers"):

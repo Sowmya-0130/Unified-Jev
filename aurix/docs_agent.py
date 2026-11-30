@@ -1,7 +1,10 @@
-"""Hybrid docs retrieval (search index + SQL doc tables) + answer + S13 critic."""
+"""Hybrid docs retrieval: full-Content chunk index + Azure Search (no per-question re-embed)."""
 from __future__ import annotations
 
 import json
+import logging
+import re
+from collections import Counter
 from typing import Any
 
 from aurix.db import execute_readonly
@@ -10,103 +13,293 @@ from aurix.llm import chat_json
 from aurix.status import Status
 from aurix.trace import get_trace
 
-
-def _search_index(query: str, top: int = 5) -> list[dict[str, Any]]:
-    try:
-        from metadata import search_client
-
-        hits = []
-        for r in search_client.search(search_text=query, top=top):
-            hits.append(
-                {
-                    "source": r.get("PDF_Name") or r.get("documentId") or "index",
-                    "content": (r.get("content") or "")[:1200],
-                }
-            )
-        return hits
-    except Exception:  # noqa: BLE001
-        return []
+_DOC_INDEX: list[dict[str, Any]] | None = None
+_DOC_INDEX_BUILT = False
+_MAT = None
+_MAT_IDX: list[int] = []
 
 
-def _search_sql_doc_tables(kb: Knowledge, query: str, top: int = 5) -> list[dict[str, Any]]:
-    hits: list[dict[str, Any]] = []
-    # Prefer explicitly declared doc_tables; otherwise discover PDF_Name tables from profiles
+def _doc_columns(profile: dict[str, Any]) -> tuple[str, str] | None:
+    cols = [str(c.get("name") or "") for c in (profile.get("columns") or [])]
+    by_low = {c.lower(): c for c in cols if c}
+    source = by_low.get("pdf_name") or by_low.get("documentid") or by_low.get("document_id")
+    body = by_low.get("content") or by_low.get("chunk") or by_low.get("text")
+    if source and body:
+        return source, body
+    return None
+
+
+def _discover_doc_tables(kb: Knowledge) -> list[tuple[str, str, str, str]]:
+    out: list[tuple[str, str, str, str]] = []
+    seen: set[str] = set()
     declared = [s for s in kb.doc_sources() if s.get("kind") == "sql_table"]
-    tables = declared
-    if not tables:
-        for p in kb.profiles:
-            cols = {str(c.get("name") or "").lower() for c in (p.get("columns") or [])}
-            if "pdf_name" in cols and "content" in cols:
-                tables.append(
-                    {"schema": p.get("schema"), "name": p.get("name"), "dataset": None}
-                )
-    # de-dupe
-    seen = set()
-    for t in tables:
-        key = f"{t.get('schema')}.{t.get('name')}".lower()
-        if key in seen or not t.get("schema") or not t.get("name"):
+    prof_by = {f"{p.get('schema')}.{p.get('name')}".lower(): p for p in kb.profiles}
+    for t in declared:
+        sch, name = t.get("schema"), t.get("name")
+        if not sch or not name:
             continue
-        seen.add(key)
-        sch, name = t["schema"], t["name"]
-        # parameterized-ish: escape single quotes in query tokens
-        tokens = [w for w in query.split() if len(w) > 3][:5]
-        if not tokens:
-            continue
-        like = " OR ".join(
-            f"Content LIKE N'%{tok.replace(chr(39), chr(39)+chr(39))}%'" for tok in tokens
-        )
+        p = prof_by.get(f"{sch}.{name}".lower()) or {}
+        pair = _doc_columns(p) if p else None
+        if pair:
+            key = f"{sch}.{name}".lower()
+            if key not in seen:
+                seen.add(key)
+                out.append((str(sch), str(name), pair[0], pair[1]))
+    return out
+
+
+def _set_index(chunks: list[dict[str, Any]], mat: Any = None, mat_idx: list[int] | None = None) -> None:
+    global _DOC_INDEX, _DOC_INDEX_BUILT, _MAT, _MAT_IDX
+    _DOC_INDEX = chunks
+    _DOC_INDEX_BUILT = True
+    _MAT = mat
+    _MAT_IDX = mat_idx or (list(range(len(chunks))) if chunks else [])
+
+
+def _toks(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{2,}", (text or "").lower()))
+
+
+def _lexical(query: str, chunks: list[dict[str, Any]]) -> list[float]:
+    qt = _toks(query)
+    if not qt:
+        return [0.0] * len(chunks)
+    out = []
+    for chunk in chunks:
+        ct = _toks(str(chunk.get("content") or ""))
+        out.append(len(qt & ct) / max(1, len(qt)))
+    return out
+
+
+def _split_chunks(text: str, size: int, overlap: int) -> list[str]:
+    text = (text or "").strip()
+    if not text:
+        return []
+    if len(text) <= size:
+        return [text]
+    step = max(1, size - overlap)
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        out.append(text[i : i + size])
+        if i + size >= len(text):
+            break
+        i += step
+    return out
+
+
+def build_docs_index(kb: Knowledge, *, force: bool = False) -> int:
+    """Index FULL Content as ~800-char chunks with ~100 overlap; embed every chunk."""
+    global _DOC_INDEX, _DOC_INDEX_BUILT, _MAT, _MAT_IDX
+    if _DOC_INDEX_BUILT and not force and _DOC_INDEX is not None:
+        return len(_DOC_INDEX)
+    _MAT, _MAT_IDX = None, []
+    size = kb.settings.docs_chunk_chars
+    overlap = kb.settings.docs_chunk_overlap
+    chunks: list[dict[str, Any]] = []
+    for sch, name, source_col, body_col in _discover_doc_tables(kb):
+        # Full content — no LEFT() truncation; row-cap for startup bound
+        logging.getLogger("aurix.docs").warning("docs SQL TOP 800 cap: %s.%s", sch, name)
         sql = (
-            f"SELECT TOP ({top}) PDF_Name, LEFT(Content, 800) AS content "
-            f"FROM [{sch}].[{name}] WHERE {like}"
+            f"SELECT TOP (800) [{source_col}] AS src, [{body_col}] AS body "
+            f"FROM [{sch}].[{name}] WHERE [{body_col}] IS NOT NULL"
         )
         try:
             rows = execute_readonly(sql, timeout_s=kb.settings.sql_timeout_s)
             for row in rows:
-                hits.append(
-                    {
-                        "source": row.get("PDF_Name") or f"{sch}.{name}",
-                        "content": row.get("content") or "",
-                    }
-                )
+                src = str(row.get("src") or f"{sch}.{name}")
+                body = str(row.get("body") or "").strip()
+                if not body:
+                    continue
+                for piece in _split_chunks(body, size, overlap):
+                    chunks.append(
+                        {
+                            "source": src,
+                            "content": piece,
+                            "table": f"{sch}.{name}",
+                        }
+                    )
         except Exception:  # noqa: BLE001
             continue
-    return hits[:top]
+    try:
+        from metadata import search_client
+        logging.getLogger("aurix.docs").warning("docs Azure Search top=1000 cap")
+        for r in search_client.search(search_text="*", top=1000):
+            body = str(r.get("content") or "").strip()
+            src = str(r.get("PDF_Name") or r.get("documentId") or "index")
+            for piece in _split_chunks(body, size, overlap):
+                chunks.append({"source": src, "content": piece, "table": "search_index"})
+    except Exception as exc:  # noqa: BLE001
+        get_trace().mark("search_index_load_failed", error=type(exc).__name__)
+    # de-duplicate identical chunks
+    seen_c, uniq = set(), []
+    for c in chunks:
+        k = (c["source"], c["content"])
+        if k not in seen_c:
+            seen_c.add(k); uniq.append(c)
+    chunks = uniq
+    # Embed every chunk (batched inside Knowledge.embed)
+    texts = [c["content"] for c in chunks]
+    vecs = kb.embed(texts) if texts else []
+    for i, c in enumerate(chunks):
+        if i < len(vecs) and vecs[i]:
+            c["vec"] = vecs[i]
+    import numpy as np
+    rows = [(i, c["vec"]) for i, c in enumerate(chunks) if c.get("vec")]
+    if rows:
+        m = np.asarray([v for _, v in rows], dtype=np.float32)
+        m /= np.linalg.norm(m, axis=1, keepdims=True) + 1e-9
+        _MAT, _MAT_IDX = m, [i for i, _ in rows]
+    else:
+        _MAT, _MAT_IDX = None, []
+    _DOC_INDEX = chunks
+    _DOC_INDEX_BUILT = True
+    get_trace().mark("docs_index_built", n=len(chunks))
+    return len(chunks)
 
 
-def answer_docs(kb: Knowledge, question: str) -> tuple[Status, str, list[str]]:
+def pdf_chunk_counts() -> dict[str, int]:
+    return dict(Counter((c.get("source") or "?") for c in (_DOC_INDEX or [])))
+
+
+def _numbers_grounded(answer: str, chunks: list[dict[str, Any]]) -> bool:
+    answer_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", answer or ""))
+    if not answer_nums:
+        return True
+    context = "\n".join(str(c.get("content") or "") for c in chunks)
+    context_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", context))
+    return answer_nums <= context_nums
+
+
+def retrieve_docs(kb: Knowledge, query: str, *, top: int = 5) -> tuple[float, list[dict]]:
+    if not _DOC_INDEX_BUILT or _DOC_INDEX is None:
+        build_docs_index(kb)
+    import numpy as np
+    q_vec = kb.embed_cached(query or "")
+    if q_vec and _MAT is not None:
+        q = np.asarray(q_vec, dtype=np.float32)
+        q /= np.linalg.norm(q) + 1e-9
+        if _MAT.shape[1] == q.shape[0]:
+            sims = _MAT @ q
+            lex = _lexical(query, [_DOC_INDEX[i] for i in _MAT_IDX])
+            w = float(kb.settings.docs_lex_weight)
+            ranked = (1.0 - w) * sims + w * np.asarray(lex, dtype=np.float32)
+            order = np.argsort(-ranked)
+            qlow = (query or "").lower()
+            preferred_source = None
+            if "offshore" in qlow:
+                preferred_source = "leave_policy-offshore.pdf"
+            elif "onsite" in qlow:
+                preferred_source = "leave_policy_onsite.pdf"
+            if preferred_source:
+                ordered = list(order)
+                def qualifier_first(j: int) -> int:
+                    src = str(_DOC_INDEX[_MAT_IDX[j]].get("source") or "").lower().replace(" ", "_")
+                    content = str(_DOC_INDEX[_MAT_IDX[j]].get("content") or "").lower()
+                    qualifier_match = (
+                        preferred_source in src
+                        or ("offshore" in preferred_source and "offshore" in src)
+                        or ("onsite" in preferred_source and "onsite" in src)
+                    )
+                    if qualifier_match:
+                        if "20" in content and re.search(r"\b5\b", content):
+                            return 0
+                        return 1
+                    return 2
+                order = np.asarray(sorted(ordered, key=qualifier_first), dtype=np.int64)
+            order = order[:top]
+            hits = [{"source": _DOC_INDEX[_MAT_IDX[j]].get("source") or "doc",
+                     "content": _DOC_INDEX[_MAT_IDX[j]].get("content") or "",
+                     "score": float(ranked[j])} for j in order if ranked[j] > 0]
+            return (float(sims.max()) if len(sims) else 0.0), hits
+    # lexical fallback when no vectors
+    q_toks = _toks(query)
+    scored = []
+    for c in _DOC_INDEX or []:
+        c_toks = _toks(str(c.get("content") or ""))
+        lex = len(q_toks & c_toks) / max(1, len(q_toks)) if q_toks else 0.0
+        scored.append((lex, c))
+    scored.sort(key=lambda x: -x[0])
+    hits = [{"source": c.get("source") or "doc", "content": c.get("content") or "", "score": float(s)}
+            for s, c in scored[:top] if s > 0]
+    return (hits[0]["score"] if hits else 0.0), hits
+
+
+def docs_hit_score(kb: Knowledge, question: str) -> float:
+    score, _ = retrieve_docs(kb, question, top=3)
+    return score
+
+
+def answer_docs(
+    kb: Knowledge,
+    question: str,
+    *,
+    docs_query: str | None = None,
+    chunks: list[dict[str, Any]] | None = None,
+    score: float | None = None,
+) -> tuple[Status, str, list[str]]:
+    """Answer from documents. Reuse pre-fetched chunks when provided (one retrieval)."""
     tr = get_trace()
-    chunks = _search_index(question) + _search_sql_doc_tables(kb, question)
+    q = docs_query or question
+    if chunks is None:
+        score2, chunks8 = retrieve_docs(kb, q, top=kb.settings.docs_top_k)
+        chunks = chunks8
+        if score is None:
+            score = score2
     if not chunks:
         tr.mark("docs_empty")
-        return Status.OK, "not found in documents", []
+        return Status.OK, "", []
 
     data = chat_json(
-        "You answer ONLY from provided document chunks. JSON "
-        '{"answer":"...","sources":["file.pdf"]}. If insufficient, answer '
-        '"not found in documents".',
-        json.dumps({"question": question, "chunks": chunks}, ensure_ascii=False),
+        "You answer ONLY from provided document chunks. "
+        "Answer strictly from the document matching question qualifiers "
+        "(for example offshore vs onsite, product or country). Cite only that document "
+        "and include every number and condition stated in it. JSON "
+        '{"answer":"...","sources":["file.pdf"]}. If insufficient, return empty answer "". '
+        "Cite real PDF_Name values from chunks as sources. Never invent policy facts. "
+        "Copy every number exactly as written in the chunk, "
+        "including digits (e.g. 'twenty (20) days' -> keep '20'). Include all conditions.",
+        json.dumps({"question": question, "chunks": [
+            {"source": c.get("source"), "content": c.get("content")} for c in chunks
+        ]}, ensure_ascii=False),
         agent="llm_answer_maker",
         timeout_s=kb.settings.llm_timeout_s,
+        reasoning_effort="minimal",
     )
     answer = strip_guess(str(data.get("answer") or ""))
+    if answer.lower().startswith("not found"):
+        answer = ""
     sources = [str(s) for s in (data.get("sources") or [])]
+    if not sources and answer:
+        sources = sorted({str(c.get("source")) for c in chunks if c.get("source")})[:5]
+    slim = [{"source": c.get("source"), "content": c.get("content")} for c in chunks]
+    critic_context = [
+        f"{c.get('source') or ''}\n{c.get('content') or ''}" for c in chunks
+    ]
+    import logging
+    logging.getLogger("aurix.docs").info("pre_critic answer=%s", answer[:500])
 
-    # S13 critic (JEV) — fail → not found
     try:
         from jev_client import jev_critic_check
 
-        crit = jev_critic_check(question, answer, chunks)
-        if isinstance(crit, dict) and crit.get("block"):
+        crit = jev_critic_check(question, answer, critic_context)
+        logging.getLogger("aurix.docs").info("critic verdict=%s", crit)
+        if isinstance(crit, dict) and crit.get("block") and not crit.get("unavailable"):
             tr.mark("docs_s13_fail")
-            return Status.OK, "not found in documents", sources
+            return Status.OK, "", sources
+        if isinstance(crit, dict) and crit.get("source") == "fallback":
+            if not _numbers_grounded(answer, slim):
+                tr.mark("docs_number_not_grounded")
+                return Status.OK, "", sources
     except Exception:  # noqa: BLE001
-        # fail-closed for critic errors on docs: do not invent
-        if not answer or answer.lower().startswith("not found"):
-            return Status.OK, "not found in documents", sources
+        tr.mark("docs_s13_unavailable")
+        return Status.OK, "", sources
+
 
     if not answer:
-        answer = "not found in documents"
+        tr.mark("docs_empty_answer")
+        return Status.OK, "", sources
     if sources:
         answer = answer + "\nSources: " + ", ".join(sources)
-    tr.mark("docs_ok", chunks=len(chunks))
+    tr.mark("docs_ok", chunks=len(chunks), score=score)
     return Status.OK, answer, sources

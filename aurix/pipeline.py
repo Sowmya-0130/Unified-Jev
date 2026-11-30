@@ -1,25 +1,130 @@
-"""AURIX v2 orchestration — status enum, cache after safety, LLM budgets."""
+"""AURIX v2 orchestration — S1∥S4 → DOCS or dataset decision → SQL/BOTH."""
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import threading
 import time
+from collections import OrderedDict
+from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any, Iterator
 
-from aurix.answer import build_answer
-from aurix.clarify import needs_clarify
+from aurix.answer import build_answer, user_safe_error
 from aurix.config import load_settings
-from aurix.db import execute_readonly
-from aurix.docs_agent import answer_docs
+from aurix.dataset_decide import decide_dataset, strip_dataset_name_tokens
+from aurix.db import execute_readonly, warm_db_pool
+from aurix.docs_agent import answer_docs, build_docs_index, retrieve_docs
+from aurix.executor import get_executor
 from aurix.knowledge import load_knowledge
+from aurix.llm import warm_llm_client
 from aurix.router import route_question
 from aurix.safety import check_safety
 from aurix.sql_agent import generate_sql
-from aurix.sql_validate import validate_sql
+from aurix.sql_validate import id_tokens_raw, validate_sql
 from aurix.status import Status
-from aurix.trace import begin_trace, get_trace
+from aurix.trace import begin_trace, get_trace, submit_with_trace
 
-_CACHE: dict[str, dict[str, Any]] = {}
+log = logging.getLogger("aurix.pipeline")
+
+_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_CACHE_MAX = 512
+_WARMED = False
+JEV_OK = True
+_WARM_LOCK = threading.Lock()
+
+
+def clear_pipeline_cache() -> None:
+    _CACHE.clear()
+
+
+def warm_runtime() -> None:
+    with _WARM_LOCK:
+        _warm_runtime_locked()
+
+
+def _cache_put(key: str, resp: dict[str, Any]) -> None:
+    if str(resp.get("status")) != Status.OK.value:
+        return
+    _CACHE[key] = dict(resp)
+    _CACHE.move_to_end(key)
+    while len(_CACHE) > _CACHE_MAX:
+        _CACHE.popitem(last=False)
+
+
+def _id_conversion_no_rows(question: str, sql: str) -> dict[str, Any] | None:
+    ids = id_tokens_raw(question)
+    if ids:
+        return _response(
+            Status.NO_ROWS,
+            f"No matching record for {', '.join(ids)}.",
+            sql=sql,
+        )
+    return None
+
+
+def _warm_runtime_locked() -> None:
+    """Precompute ALL dataset embeddings; real JEV S1+S4; JEV unavailable is non-fatal."""
+    global _WARMED, JEV_OK
+    if _WARMED:
+        return
+    errors: list[str] = []
+    try:
+        warm_db_pool()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"db_pool:{type(exc).__name__}:{exc}")
+    try:
+        warm_llm_client()
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"llm:{type(exc).__name__}:{exc}")
+    try:
+        kb = load_knowledge()
+        stats = kb.precompute_all_embeddings()
+        if int(stats.get("datasets") or 0) == 0:
+            errors.append("embeddings:0")
+        n_docs = build_docs_index(kb, force=True)
+        log.info("warm docs_index chunks=%s embed_stats=%s", n_docs, stats)
+    except Exception as exc:  # noqa: BLE001
+        errors.append(f"knowledge:{type(exc).__name__}:{exc}")
+    try:
+        begin_trace()
+        settings = load_settings()
+        try:
+            blocked, reason = check_safety("ping", timeout_s=settings.safety_timeout_s)
+            log.info("warm S1 blocked=%s reason=%s", blocked, reason)
+            if blocked is Status.REFUSED or "unavailable" in str(reason).lower():
+                JEV_OK = False
+                log.error("warm S1 JEV unavailable")
+        except TimeoutError:
+            log.warning("warm S1 timeout (retry once)")
+            try:
+                blocked, reason = check_safety("ping", timeout_s=settings.safety_timeout_s)
+                log.info("warm S1 retry blocked=%s reason=%s", blocked, reason)
+                if blocked is Status.REFUSED or "unavailable" in str(reason).lower():
+                    JEV_OK = False
+                    log.error("warm S1 JEV unavailable")
+            except Exception as exc2:  # noqa: BLE001
+                log.warning("warm S1 unavailable: %s", type(exc2).__name__)
+                JEV_OK = False
+                log.error("warm S1 JEV unavailable")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("warm S1 error: %s: %s", type(exc).__name__, exc)
+    try:
+        settings = load_settings()
+        route = route_question(
+            "ping",
+            schema_summary="SQL tables and document indexes are available.",
+            timeout_s=settings.route_timeout_s,
+            low_confidence=settings.route_low_confidence,
+        )
+        log.info("warm S4 route=%s", route)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("warm S4 error: %s: %s", type(exc).__name__, exc)
+    if errors:
+        msg = "warm_runtime failed: " + "; ".join(errors)
+        log.error(msg)
+        raise RuntimeError(msg)
+    _WARMED = True
 
 
 def _cache_key(question: str, dataset_pick: str | None, data_version: str) -> str:
@@ -50,6 +155,7 @@ def _response(
         "llm_calls": tr.llm_calls,
         "db_calls": tr.db_calls,
         "latency_ms": tr.latency_ms,
+        "stages_ms": dict(tr.stages_ms),
         "request_id": tr.request_id,
         "pipeline": "v2",
     }
@@ -58,55 +164,87 @@ def _response(
     return out
 
 
-def _infer_dataset(kb, question: str, session_dataset: str | None) -> str | None:
-    if session_dataset:
-        return session_dataset
-    named = kb.named_dataset_in_question(question)
-    if named:
-        return named
-    # single-candidate glossary term → that dataset
-    terms = kb.ambiguous_terms(question)
-    if terms:
-        cands = kb.glossary_candidates(terms[0])
-        ds = {c.get("dataset") for c in cands if c.get("dataset") and not kb.is_internal(str(c["dataset"]))}
-        if len(ds) == 1:
-            return next(iter(ds))
-    return None
-
-
-def _run_sql(kb, question: str, dataset_id: str) -> dict[str, Any]:
+def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = None) -> dict[str, Any]:
     settings = kb.settings
-    gen = generate_sql(kb, question, dataset_id, settings=settings)
-    if gen.get("needs_clarification"):
-        opts = gen.get("options") or []
+    fq = stripped_q or question
+    gen = generate_sql(
+        kb, question, dataset_id, settings=settings, filter_question=fq
+    )
+    docs_sub = str(gen.get("docs_subquestion") or "").strip()
+    if gen.get("cannot_answer_from_tables"):
         return _response(
-            Status.CLARIFY,
-            clarify_question=str(gen.get("clarifying_question") or "Which dataset should I use?"),
-            options=opts,
+            Status.OK,
+            "",
             dataset=dataset_id,
+            extras={"cannot_answer_from_tables": True, "docs_subquestion": docs_sub},
         )
+    if gen.get("needs_clarification"):
+        gen = generate_sql(
+            kb,
+            question,
+            dataset_id,
+            settings=settings,
+            force=True,
+            repair_error="dataset bound; write SQL",
+            filter_question=fq,
+        )
+        docs_sub = str(gen.get("docs_subquestion") or docs_sub).strip()
+        if gen.get("cannot_answer_from_tables"):
+            return _response(
+                Status.OK,
+                "",
+                dataset=dataset_id,
+                extras={"cannot_answer_from_tables": True, "docs_subquestion": docs_sub},
+            )
+
     sql = str(gen.get("sql") or "")
     plan = gen.get("plan") if isinstance(gen.get("plan"), dict) else {}
-    if gen.get("_invalid"):
-        # one repair
+    value_hits = gen.get("_value_hits") or kb.value_resolve(fq, dataset_id)
+    if gen.get("_invalid") or not sql:
+        repair_msg = str((gen.get("_validate") or {}).get("message") or "invalid sql")
+        log.warning("sql invalid dataset=%s: %s", dataset_id, repair_msg)
+        cols = gen.get("_column_lists") or {}
+        if cols:
+            repair_msg += " | real columns: " + json.dumps(cols, ensure_ascii=False)[:4000]
         gen2 = generate_sql(
             kb,
             question,
             dataset_id,
             settings=settings,
-            repair_error=str((gen.get("_validate") or {}).get("message") or "invalid sql"),
+            repair_error=repair_msg,
             prior_sql=sql,
+            force=True,
+            filter_question=fq,
         )
+        docs_sub = str(gen2.get("docs_subquestion") or docs_sub).strip()
+        if gen2.get("cannot_answer_from_tables"):
+            return _response(
+                Status.OK,
+                "",
+                dataset=dataset_id,
+                extras={"cannot_answer_from_tables": True, "docs_subquestion": docs_sub},
+            )
         sql = str(gen2.get("sql") or sql)
         plan = gen2.get("plan") if isinstance(gen2.get("plan"), dict) else plan
-        vr = validate_sql(sql, kb, dataset_id)
-        if not vr.ok:
-            return _response(Status.ERROR, f"SQL validation failed: {vr.message}", dataset=dataset_id, sql=sql)
+        value_hits = gen2.get("_value_hits") or value_hits
+        vr = validate_sql(sql, kb, dataset_id, question=fq, value_hits=value_hits)
+        if not vr.ok or not sql:
+            log.warning("sql validation failed after repair: %s", vr.message)
+            return _response(
+                Status.ERROR, user_safe_error("error"), dataset=dataset_id, sql=sql,
+                extras={"docs_subquestion": docs_sub},
+            )
 
     try:
         rows = execute_readonly(sql, timeout_s=settings.sql_timeout_s)
     except Exception as exc:  # noqa: BLE001
-        # one execution repair
+        msg = str(exc).lower()
+        if any(s in msg for s in ("8114", "(245)", "22018", "conversion failed", "error converting")):
+            no_rows = _id_conversion_no_rows(question, sql)
+            if no_rows:
+                no_rows["dataset"] = dataset_id
+                return no_rows
+        log.warning("sql exec failed: %s: %s", type(exc).__name__, exc)
         gen2 = generate_sql(
             kb,
             question,
@@ -114,28 +252,87 @@ def _run_sql(kb, question: str, dataset_id: str) -> dict[str, Any]:
             settings=settings,
             repair_error=f"{type(exc).__name__}: {exc}",
             prior_sql=sql,
+            force=True,
+            filter_question=fq,
         )
+        docs_sub = str(gen2.get("docs_subquestion") or docs_sub).strip()
         sql2 = str(gen2.get("sql") or "")
         plan = gen2.get("plan") if isinstance(gen2.get("plan"), dict) else plan
-        vr = validate_sql(sql2, kb, dataset_id)
+        value_hits = gen2.get("_value_hits") or value_hits
+        vr = validate_sql(sql2, kb, dataset_id, question=fq, value_hits=value_hits)
         if not vr.ok or not sql2:
-            return _response(Status.ERROR, f"SQL execution failed: {exc}", dataset=dataset_id, sql=sql)
+            return _response(
+                Status.ERROR, user_safe_error("error"), dataset=dataset_id, sql=sql,
+                extras={"docs_subquestion": docs_sub},
+            )
         try:
             rows = execute_readonly(sql2, timeout_s=settings.sql_timeout_s)
             sql = sql2
         except Exception as exc2:  # noqa: BLE001
-            return _response(Status.ERROR, f"SQL execution failed: {exc2}", dataset=dataset_id, sql=sql2)
+            msg2 = str(exc2).lower()
+            if any(s in msg2 for s in ("8114", "(245)", "22018", "conversion failed", "error converting")):
+                no_rows = _id_conversion_no_rows(question, sql2)
+                if no_rows:
+                    no_rows["dataset"] = dataset_id
+                    no_rows["extras"] = {"docs_subquestion": docs_sub}
+                    return no_rows
+            log.warning("sql exec retry failed: %s: %s", type(exc2).__name__, exc2)
+            return _response(
+                Status.ERROR, user_safe_error("error"), dataset=dataset_id, sql=sql2,
+                extras={"docs_subquestion": docs_sub},
+            )
 
-    # LLM budget for SQL path: generator + optional repair + optional insight
-    # Insight only if rows > 3 and we still have budget room (max 2 + 1 repair already used)
+    unit = kb.currency_for(dataset_id)
     status, answer = build_answer(
         rows,
         plan,
         question,
-        allow_insight=len(rows) > 3 and get_trace().llm_calls < settings.max_llm_sql + 1,
+        allow_insight=False,
         llm_timeout_s=settings.llm_timeout_s,
+        known_unit=unit,
+        ranked_top_n=settings.ranked_top_n,
+        list_cap=settings.list_cap,
     )
-    return _response(status, answer, sql=sql, dataset=dataset_id, extras={"row_count": len(rows)})
+    return _response(
+        status,
+        answer,
+        sql=sql,
+        dataset=dataset_id,
+        extras={"row_count": len(rows), "docs_subquestion": docs_sub},
+    )
+
+
+def _s1_with_retry(question: str, timeout_s: float) -> tuple[Status | None, str]:
+    """S1 timeout → retry once → REFUSED (fail-closed)."""
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            return check_safety(question, timeout_s=timeout_s)
+        except TimeoutError as exc:
+            last_exc = exc
+            log.warning("S1 timeout attempt=%s", attempt)
+            continue
+        except Exception as exc:  # noqa: BLE001
+            log.warning("S1 error: %s", type(exc).__name__)
+            return Status.REFUSED, user_safe_error("refused")
+    log.error("S1 failed after retry: %s", last_exc)
+    return Status.REFUSED, user_safe_error("refused")
+
+
+def _s4_safe(question: str, timeout_s: float, low_confidence: float) -> str:
+    try:
+        return route_question(
+            question,
+            schema_summary="SQL tables and document indexes are available.",
+            timeout_s=timeout_s,
+            low_confidence=low_confidence,
+        )
+    except TimeoutError:
+        log.warning("S4 timeout → BOTH")
+        return "BOTH"
+    except Exception as exc:  # noqa: BLE001
+        log.warning("S4 error %s → BOTH", type(exc).__name__)
+        return "BOTH"
 
 
 def run_pipeline(
@@ -144,18 +341,70 @@ def run_pipeline(
     session: dict[str, Any] | None = None,
     progress_callback=None,
 ) -> dict[str, Any]:
-    """Main v2 entry. `session` may contain dataset_pick."""
+    try:
+        return _run_pipeline_inner(
+            question,
+            session=session,
+            progress_callback=progress_callback,
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.exception("pipeline inner failure")
+        begin_trace()
+        return _response(Status.ERROR, user_safe_error("error"))
+
+
+def _run_pipeline_inner(
+    question: str,
+    *,
+    session: dict[str, Any] | None = None,
+    progress_callback=None,
+) -> dict[str, Any]:
+    try:
+        warm_runtime()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("warm_runtime failed")
+        begin_trace()
+        return _response(Status.ERROR, user_safe_error("error"), extras={"warm_error": str(exc)})
+
     begin_trace()
     settings = load_settings()
     session = session if isinstance(session, dict) else {}
     dataset_pick = session.get("dataset_pick")
 
-    # S1
-    blocked, reason = check_safety(question, timeout_s=settings.safety_timeout_s)
-    if blocked is not None:
-        return _response(blocked, reason)
+    def _s1():
+        tr = get_trace()
+        tr.stage_begin("S1")
+        try:
+            return _s1_with_retry(question, settings.safety_timeout_s)
+        finally:
+            tr.stage_end("S1")
 
-    # cache
+    def _s4():
+        tr = get_trace()
+        tr.stage_begin("S4")
+        try:
+            return _s4_safe(question, settings.route_timeout_s, settings.route_low_confidence)
+        finally:
+            tr.stage_end("S4")
+
+    # Module-level executor — never `with ThreadPoolExecutor` around timed waits
+    pool = get_executor()
+    fut_s1 = submit_with_trace(pool, _s1)
+    fut_s4 = submit_with_trace(pool, _s4)
+    try:
+        blocked, reason = fut_s1.result(timeout=max(2.0, settings.safety_timeout_s * 2 + 4))
+    except (TimeoutError, FuturesTimeout):
+        fut_s1.cancel()
+        blocked, reason = Status.REFUSED, user_safe_error("refused")
+    try:
+        route = fut_s4.result(timeout=max(2.0, settings.route_timeout_s * 2 + 4))
+    except (TimeoutError, FuturesTimeout):
+        fut_s4.cancel()
+        route = "BOTH"
+
+    if blocked is not None:
+        return _response(blocked, user_safe_error("refused"))
+
     ck = _cache_key(question, dataset_pick, settings.data_version)
     if ck in _CACHE and not session.get("bypass_cache"):
         hit = dict(_CACHE[ck])
@@ -164,86 +413,187 @@ def run_pipeline(
         return hit
 
     kb = load_knowledge()
-    # OUT_OF_SCOPE: internal-only ask
-    if dataset_pick and kb.is_internal(str(dataset_pick)):
-        return _response(Status.OUT_OF_SCOPE, "That dataset is internal and excluded from answers.")
 
-    # Clarify before route when SQL-likely ambiguous measure
-    clarify = needs_clarify(kb, question, session_dataset=dataset_pick)
-    route = route_question(
-        question,
-        schema_summary="SQL tables and document indexes are available.",
-        timeout_s=settings.route_timeout_s,
-        low_confidence=settings.route_low_confidence,
+    # One docs retrieval early (score + chunks); reuse later
+    docs_score, docs_chunks = retrieve_docs(kb, question, top=kb.settings.docs_top_k)
+
+    from aurix.dataset_decide import _named_dataset
+
+    named_ds = _named_dataset(kb, question)
+    if route == "DOCS" and named_ds and not kb.is_internal(named_ds):
+        route = "BOTH"  # named dataset: try SQL; docs leg/fallback covers policy questions
+    if route == "DOCS":
+        status, answer, sources = answer_docs(
+            kb, question, chunks=docs_chunks, score=docs_score
+        )
+        if not answer:
+            resp = _response(
+                Status.OUT_OF_SCOPE, user_safe_error("oos"),
+                extras={"sources": sources, "docs_score": docs_score},
+            )
+        else:
+            resp = _response(status, answer, extras={"sources": sources, "docs_score": docs_score})
+        _cache_put(ck, resp)
+        return resp
+
+    decision = decide_dataset(
+        kb, question, session_dataset=dataset_pick, docs_score=docs_score
     )
+    stripped = decision.stripped_question or strip_dataset_name_tokens(kb, question)
 
-    if clarify and route in {"SQL", "BOTH"} and not dataset_pick:
-        term, opts = clarify
-        resp = _response(
+    if decision.kind == "OUT_OF_SCOPE":
+        return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
+
+    if decision.kind == "CLARIFY":
+        opts = decision.options or []
+        if not opts:
+            return _response(Status.CLARIFY, clarify_question="Which dataset should I use?", options=[])
+        return _response(
             Status.CLARIFY,
-            clarify_question=f"Which {term} did you mean?",
+            clarify_question=f"Which {decision.term or 'dataset'} did you mean?",
             options=opts,
         )
-        return resp
 
-    dataset_id = _infer_dataset(kb, question, dataset_pick)
+    if decision.kind == "DOCS":
+        status, answer, sources = answer_docs(
+            kb, question, chunks=docs_chunks, score=docs_score
+        )
+        if answer:
+            resp = _response(status, answer, extras={"sources": sources, "docs_score": docs_score})
+            _cache_put(ck, resp)
+            return resp
+        return _response(
+            Status.OUT_OF_SCOPE, user_safe_error("oos"), extras={"docs_score": docs_score}
+        )
 
-    if route == "DOCS":
-        status, answer, sources = answer_docs(kb, question)
-        resp = _response(status, answer, extras={"sources": sources})
-        _CACHE[ck] = dict(resp)
-        return resp
+    if decision.kind == "DOCS_OR_OOS":
+        thr = float(kb.settings.docs_score_threshold or kb.settings.glossary_cosine_threshold)
+        status, answer, sources = answer_docs(
+            kb, question, chunks=docs_chunks, score=docs_score
+        )
+        if answer and docs_score >= thr:
+            resp = _response(status, answer, extras={"sources": sources, "docs_score": docs_score})
+            _cache_put(ck, resp)
+            return resp
+        return _response(
+            Status.OUT_OF_SCOPE, user_safe_error("oos"), extras={"docs_score": docs_score}
+        )
+
+    dataset_id = decision.dataset
+    if not dataset_id:
+        return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
+    if kb.is_internal(dataset_id):
+        return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
 
     if route == "BOTH":
-        sql_part = None
-        if dataset_id:
-            sql_part = _run_sql(kb, question, dataset_id)
-        status_d, docs_answer, sources = answer_docs(kb, question)
+        pool = get_executor()
+        sql_fut = submit_with_trace(
+            pool, _run_sql, kb, question, dataset_id, stripped_q=stripped
+        )
+        docs_fut = submit_with_trace(
+            pool, answer_docs, kb, question, chunks=docs_chunks, score=docs_score
+        )
+        sql_part = sql_fut.result(timeout=max(5.0, kb.settings.sql_timeout_s + 5))
+        _s, docs_answer, sources = docs_fut.result(timeout=max(5.0, kb.settings.llm_timeout_s + 5))
+        docs_sub = str(sql_part.get("docs_subquestion") or "").strip()
+        if not docs_answer or str(docs_answer).lower().startswith("not found"):
+            docs_answer = ""
+            sources = []
+        if docs_sub:
+            sub_score, sub_chunks = retrieve_docs(
+                kb, docs_sub, top=kb.settings.docs_top_k
+            )
+            _sub_status, sub_answer, sub_sources = answer_docs(
+                kb,
+                docs_sub,
+                docs_query=docs_sub,
+                chunks=sub_chunks,
+                score=sub_score,
+            )
+            if sub_answer and not sub_answer.lower().startswith("not found"):
+                docs_answer, sources = sub_answer, sub_sources
+
+        if sql_part.get("status") == Status.NO_ROWS.value:
+            parts = [str(sql_part.get("answer") or "")]
+            if docs_answer:
+                parts.append(docs_answer)
+            return _response(
+                Status.NO_ROWS,
+                "\n\n".join(p for p in parts if p),
+                sql=sql_part.get("sql"),
+                dataset=dataset_id,
+                extras={"sources": sources, "sql_status": Status.NO_ROWS.value},
+            )
+        if sql_part.get("cannot_answer_from_tables"):
+            if docs_answer:
+                return _response(Status.OK, docs_answer, dataset=dataset_id, extras={"sources": sources})
+            # fall back to full-question docs chunks already retrieved
+            _s, full_docs, sources2 = answer_docs(
+                kb, question, chunks=docs_chunks, score=docs_score
+            )
+            if full_docs:
+                return _response(Status.OK, full_docs, dataset=dataset_id, extras={"sources": sources2})
+            return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"), dataset=dataset_id)
+
         parts = []
-        if sql_part and sql_part.get("answer"):
+        if sql_part.get("answer"):
             parts.append(str(sql_part["answer"]))
         if docs_answer:
             parts.append(docs_answer)
-        status = Status.OK
-        if sql_part and sql_part.get("status") == Status.NO_ROWS.value and not docs_answer:
-            status = Status.NO_ROWS
-        if sql_part and sql_part.get("status") == Status.CLARIFY.value:
-            return sql_part
         resp = _response(
-            status,
+            Status.OK if sql_part.get("status") == Status.OK.value else Status(sql_part.get("status") or "OK"),
             "\n\n".join(parts),
-            sql=sql_part.get("sql") if sql_part else None,
+            sql=sql_part.get("sql"),
             dataset=dataset_id,
-            extras={"sources": sources, "sql_status": (sql_part or {}).get("status")},
+            extras={"sources": sources, "sql_status": sql_part.get("status")},
         )
-        if status == Status.OK:
-            _CACHE[ck] = dict(resp)
+        _cache_put(ck, resp)
         return resp
 
-    # SQL
-    if not dataset_id:
-        # force clarify from first ambiguous term or generic
-        clarify2 = needs_clarify(kb, question, session_dataset=None)
-        if clarify2:
-            term, opts = clarify2
-            return _response(
-                Status.CLARIFY,
-                clarify_question=f"Which {term} did you mean?",
-                options=opts,
+    resp = _run_sql(kb, question, dataset_id, stripped_q=stripped)
+    if resp.get("cannot_answer_from_tables"):
+        status, answer, sources = answer_docs(
+            kb, question, chunks=docs_chunks, score=docs_score
+        )
+        if answer and not str(answer).lower().startswith("not found"):
+            resp = _response(status, answer, dataset=dataset_id, extras={"sources": sources})
+        else:
+            resp = _response(Status.OUT_OF_SCOPE, user_safe_error("oos"), dataset=dataset_id)
+        _cache_put(ck, resp)
+        return resp
+    docs_sub = str(resp.get("docs_subquestion") or "").strip()
+    if docs_sub and resp.get("status") == Status.OK.value:
+        sub_score, sub_chunks = retrieve_docs(
+            kb, docs_sub, top=kb.settings.docs_top_k
+        )
+        _doc_status, docs_answer, sources = answer_docs(
+            kb,
+            docs_sub,
+            docs_query=docs_sub,
+            chunks=sub_chunks,
+            score=sub_score,
+        )
+        if docs_answer and not docs_answer.lower().startswith("not found"):
+            sql_answer = str(resp.get("answer") or "")
+            resp = _response(
+                Status.OK,
+                "\n\n".join(part for part in (sql_answer, docs_answer) if part),
+                sql=resp.get("sql"),
+                dataset=dataset_id,
+                extras={
+                    "sources": sources,
+                    "sql_status": resp.get("status"),
+                    "docs_subquestion": docs_sub,
+                },
             )
-        return _response(Status.CLARIFY, clarify_question="Which dataset should I use?", options=[])
-
-    if kb.is_internal(dataset_id):
-        return _response(Status.OUT_OF_SCOPE, "That dataset is internal and excluded from answers.")
-
-    resp = _run_sql(kb, question, dataset_id)
+            _cache_put(ck, resp)
+            return resp
     if resp.get("status") == Status.OK.value:
-        _CACHE[ck] = dict(resp)
+        _cache_put(ck, resp)
     return resp
 
 
 def stream_pipeline(question: str, *, session: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
-    """Yield progress then final — real streaming hook for UI."""
     yield {"event": "start", "ts": time.time()}
     out = run_pipeline(question, session=session)
     yield {"event": "final", "response": out}

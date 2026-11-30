@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -591,12 +592,15 @@ def profile_table(obj: dict[str, Any]) -> dict[str, Any]:
                 pass
 
         if _is_text_type(typ) and len(nonnull):
-            # top values if low card
-            if entry["approx_distinct_sample"] and entry["approx_distinct_sample"] <= LOW_CARD_MAX:
-                vc = nonnull.astype(str).value_counts().head(10)
+            # top values if low card; full distinct list when ≤ PROFILE_VALUE_DISTINCT_MAX
+            _dist_max = int(os.environ.get("PROFILE_VALUE_DISTINCT_MAX") or os.environ.get("AURIX_VALUE_DISTINCT_MAX") or 200)
+            if entry["approx_distinct_sample"] and entry["approx_distinct_sample"] <= max(LOW_CARD_MAX, _dist_max):
+                vc = nonnull.astype(str).value_counts()
                 entry["top_values"] = [
-                    {"value": mask_val(i, col=cname), "count": int(c)} for i, c in vc.items()
+                    {"value": mask_val(i, col=cname), "count": int(c)} for i, c in vc.head(10).items()
                 ]
+                if entry["approx_distinct_sample"] <= _dist_max:
+                    entry["distinct_values"] = [mask_val(i, col=cname) for i in vc.index.tolist()[:_dist_max]]
             # numbers stored as text
             parsed = 0
             bad = []

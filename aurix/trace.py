@@ -18,11 +18,25 @@ class Trace:
     db_calls: int = 0
     events: list[dict[str, Any]] = field(default_factory=list)
     llm_log: list[dict[str, Any]] = field(default_factory=list)
+    stages_ms: dict[str, float] = field(default_factory=dict)
+    _stage_t0: dict[str, float] = field(default_factory=dict)
 
     def mark(self, name: str, **fields: Any) -> None:
         self.events.append(
             {"name": name, "t_ms": round((time.perf_counter() - self.t0) * 1000, 1), **fields}
         )
+
+    def stage_begin(self, name: str) -> None:
+        self._stage_t0[name] = time.perf_counter()
+
+    def stage_end(self, name: str) -> float:
+        t0 = self._stage_t0.pop(name, None)
+        if t0 is None:
+            return 0.0
+        ms = round((time.perf_counter() - t0) * 1000, 1)
+        self.stages_ms[name] = self.stages_ms.get(name, 0.0) + ms
+        self.mark(f"stage_{name}", dur_ms=ms)
+        return ms
 
     def record_llm(self, agent: str, **fields: Any) -> None:
         self.llm_calls += 1

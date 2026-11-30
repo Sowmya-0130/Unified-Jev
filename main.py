@@ -22,16 +22,22 @@ import hashlib
 import logging
 import re
 import threading
+import time
+import uuid
 import warnings
 from pathlib import Path
 
 # Cycle 71/93: process-local always-warm core (never st.cache_resource from ask threads).
-_CORE_LOCK = threading.Lock()
-_CORE_MOD = None
-_CORE_WARM_DONE = threading.Event()
-_CORE_WARM_ERROR: str | None = None
-_JOB_LOCK = threading.Lock()
-_ACTIVE_JOB: dict | None = None
+# Preserve these across Streamlit reruns; top-level reruns otherwise recreate the Event
+# and launch duplicate eager-warm threads.
+_CORE_LOCK = globals().get("_CORE_LOCK") or threading.Lock()
+_CORE_MOD = globals().get("_CORE_MOD")
+_CORE_WARM_DONE = globals().get("_CORE_WARM_DONE") or threading.Event()
+_CORE_WARM_ERROR = globals().get("_CORE_WARM_ERROR")
+_JOB_LOCK = globals().get("_JOB_LOCK") or threading.Lock()
+_ACTIVE_JOB = globals().get("_ACTIVE_JOB")
+if not isinstance(_ACTIVE_JOB, dict) or "future" in _ACTIVE_JOB:
+    _ACTIVE_JOB = {}
 
 warnings.filterwarnings("ignore", message=".*flaml.automl.*", category=UserWarning)
 
@@ -50,7 +56,26 @@ logging.getLogger("autogen.oai.client").addFilter(_AutogenUnknownModelCostFilter
 
 import streamlit as st
 
-from API_unified import AURIX_LOGO_URL
+from API_unified import AURIX_LOGO_URL, AURIX_V2
+
+_WARM_BACKEND = "v2" if AURIX_V2 else "v1"
+_WARM_STATE = st.session_state.get("_AURIX_WARM_STATE")
+if not isinstance(_WARM_STATE, dict) or _WARM_STATE.get("backend") != _WARM_BACKEND:
+    _WARM_STATE = {
+        "backend": _WARM_BACKEND,
+        "done": threading.Event(),
+        "error": None,
+    }
+    st.session_state["_AURIX_WARM_STATE"] = _WARM_STATE
+_CORE_WARM_DONE = _WARM_STATE["done"]
+_CORE_WARM_ERROR = _WARM_STATE.get("error")
+
+
+def _set_warm_error(message: str | None, state: dict | None = None) -> None:
+    global _CORE_WARM_ERROR
+    _CORE_WARM_ERROR = message
+    target = state if state is not None else _WARM_STATE
+    target["error"] = message
 
 
 def _aurix_cache_token() -> str:
@@ -160,11 +185,13 @@ def _combined_answer_markdown(final_output: dict) -> str:
 
 def _assistant_text_from_output(final_output: dict) -> str:
     fa = final_output.get("final_answer") or {}
+    if not isinstance(fa, dict):
+        fa = {}
     qa = _ui_text(final_output.get("query_answer") or fa.get("query_answer"))
     la = _ui_text(final_output.get("llm_answer") or fa.get("llm_answer"))
     if qa and la:
         return f"{qa}\n\n{la}"
-    return qa or la
+    return qa or la or _ui_text(final_output.get("answer"))
 
 
 def _append_chat_turn(user_q: str, final_output: dict) -> None:
@@ -222,6 +249,11 @@ def _render_answer_blocks(final_output: dict) -> None:
                     if pending_q:
                         st.session_state.messages.append({"role": "user", "content": pending_q})
                     st.rerun()
+        return
+
+    answer = _ui_text(final_output.get("answer"))
+    if answer and not (query_answer or llm_answer):
+        _display_answer_text(answer)
         return
 
     if _is_user_facing_exit(final_output):
@@ -459,7 +491,7 @@ def _render_assistant_body(
     else:
         qa = _ui_text(final_output.get("query_answer"))
         la = _ui_text(final_output.get("llm_answer"))
-        body = qa or la
+        body = qa or la or _ui_text(final_output.get("answer"))
         if not body and isinstance(final_output.get("both_sections"), list):
             body = "\n\n".join(
                 _ui_text(b.get("body"))
@@ -534,11 +566,16 @@ def _clear_chat_session() -> None:
     st.session_state.ui_answer_buf = {"sql": "", "docs": "", "pending_note": ""}
     st.session_state.pop("aurix_dataset_pick", None)
     try:
-        core_clear = _aurix_core(_aurix_cache_token())
-        core_clear.clear_answer_cache()
-        from cache_manager import clear_all as clear_semantic_cache
+        if AURIX_V2:
+            from aurix.pipeline import clear_pipeline_cache
 
-        clear_semantic_cache()
+            clear_pipeline_cache()
+        else:
+            core_clear = _aurix_core(_aurix_cache_token())
+            core_clear.clear_answer_cache()
+            from cache_manager import clear_all as clear_semantic_cache
+
+            clear_semantic_cache()
     except Exception:  # noqa: BLE001
         pass
 
@@ -554,19 +591,24 @@ def _warm_error_response(message: str) -> dict:
     }
 
 
+def _pipeline_session_key() -> str:
+    key = st.session_state.get("_aurix_session_id")
+    if not key:
+        key = uuid.uuid4().hex
+        st.session_state["_aurix_session_id"] = key
+    return str(key)
+
+
 def _clear_pipeline_job() -> None:
-    global _ACTIVE_JOB
+    session_key = _pipeline_session_key()
     job = st.session_state.pop("_pipeline_job", None)
     with _JOB_LOCK:
-        if _ACTIVE_JOB is not None and (job is None or job is _ACTIVE_JOB):
-            job = _ACTIVE_JOB
-            _ACTIVE_JOB = None
-        elif (
-            isinstance(job, dict)
-            and _ACTIVE_JOB is not None
-            and job.get("question") == _ACTIVE_JOB.get("question")
-        ):
-            _ACTIVE_JOB = None
+        active = _ACTIVE_JOB.get(session_key)
+        if active is not None and (job is None or job is active):
+            job = active
+            _ACTIVE_JOB.pop(session_key, None)
+        elif isinstance(job, dict) and active is job:
+            _ACTIVE_JOB.pop(session_key, None)
     if not isinstance(job, dict):
         return
     try:
@@ -624,7 +666,7 @@ def _warm_core_once(*, force: bool = False):
                 pass
             bootstrap_catalog()
             _CORE_MOD = aurix_core
-            _CORE_WARM_ERROR = None
+            _set_warm_error(None)
             try:
                 from jev_trace import trace_stdout
 
@@ -633,7 +675,7 @@ def _warm_core_once(*, force: bool = False):
                 pass
             return _CORE_MOD
         except Exception as exc:  # noqa: BLE001
-            _CORE_WARM_ERROR = f"{type(exc).__name__}: {exc}"
+            _set_warm_error(f"{type(exc).__name__}: {exc}")
             try:
                 from jev_trace import trace_stdout
 
@@ -662,10 +704,9 @@ def _run_pipeline_in_worker(
 ):
     """Ask worker: wait for always-warm, then get_final_answer (no cold import)."""
     del cache_token
-    import os
+    from API_unified import AURIX_V2
 
-    # AURIX v2 path (flag) — v1 untouched when unset
-    if str(os.environ.get("AURIX_V2") or "").strip().lower() in {"1", "true", "yes", "on"}:
+    if AURIX_V2:
         from aurix.pipeline import run_pipeline
 
         return run_pipeline(question, session={"dataset_pick": dataset_pick})
@@ -719,16 +760,17 @@ def _run_pipeline_in_worker(
 
 
 def _ensure_pipeline_job(question: str) -> dict:
-    """Start or reuse one process-level job per question (Streamlit session-safe)."""
+    """Start or reuse one pipeline job within the current Streamlit session."""
     import queue
     from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
 
     from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
     from ui_event_bus import attach_queue
 
-    global _ACTIVE_JOB
+    session_key = _pipeline_session_key()
     with _JOB_LOCK:
-        job = _ACTIVE_JOB
+        job = _ACTIVE_JOB.get(session_key)
         if (
             isinstance(job, dict)
             and job.get("question") == question
@@ -744,7 +786,7 @@ def _ensure_pipeline_job(question: str) -> dict:
             and sess.get("future") is not None
             and not sess["future"].done()
         ):
-            _ACTIVE_JOB = sess
+            _ACTIVE_JOB[session_key] = sess
             return sess
 
     # Only clear when starting a different / new question.
@@ -755,7 +797,15 @@ def _ensure_pipeline_job(question: str) -> dict:
     history = _backend_chat_history()
     dataset_pick = st.session_state.get("aurix_dataset_pick")
     ex = ThreadPoolExecutor(max_workers=1)
-    fut = ex.submit(_run_pipeline_in_worker, question, history, cache_token, dataset_pick)
+    worker_context = copy_context()
+    fut = ex.submit(
+        worker_context.run,
+        _run_pipeline_in_worker,
+        question,
+        history,
+        cache_token,
+        dataset_pick,
+    )
     job = {
         "question": question,
         "future": fut,
@@ -764,7 +814,7 @@ def _ensure_pipeline_job(question: str) -> dict:
         "status": USER_PROGRESS_LABELS.get(STAGE_UNDERSTANDING, "Thinking..."),
     }
     with _JOB_LOCK:
-        _ACTIVE_JOB = job
+        _ACTIVE_JOB[session_key] = job
     st.session_state._pipeline_job = job
     return job
 
@@ -885,43 +935,61 @@ if "chat_sessions" not in st.session_state:
     st.session_state.chat_sessions = []
 
 def _start_background_core_warm(cache_token: str) -> None:
-    """Always-warm: single-flight import+catalog with wall timeout (off UI thread)."""
-    if globals().get("_AURIX_BG_WARM_STARTED"):
+    """Warm the configured backend once, off the Streamlit UI thread."""
+    warm_state = st.session_state["_AURIX_WARM_STATE"]
+    warm_done = warm_state["done"]
+    if st.session_state.get("_AURIX_BG_WARM_BACKEND") != _WARM_BACKEND:
+        st.session_state["_AURIX_BG_WARM_BACKEND"] = _WARM_BACKEND
+        st.session_state["_AURIX_BG_WARM_STARTED"] = False
+    if st.session_state.get("_AURIX_BG_WARM_STARTED"):
         return
-    globals()["_AURIX_BG_WARM_STARTED"] = True
+    st.session_state["_AURIX_BG_WARM_STARTED"] = True
 
     def _warm() -> None:
         global _CORE_WARM_ERROR
-        from API_unified import AURIX_EAGER_WARM, AURIX_WARM_TIMEOUT_S
+        from API_unified import AURIX_EAGER_WARM, AURIX_V2, AURIX_WARM_TIMEOUT_S
 
         if not AURIX_EAGER_WARM:
-            _CORE_WARM_DONE.set()
+            warm_done.set()
             return
         done = threading.Event()
 
         def _do() -> None:
+            global _CORE_WARM_ERROR
             try:
-                _warm_core_once()
+                if AURIX_V2:
+                    from aurix.pipeline import warm_runtime
+
+                    with _CORE_LOCK:
+                        warm_runtime()
+                    _set_warm_error(None, warm_state)
+                else:
+                    _warm_core_once()
+            except Exception as exc:  # noqa: BLE001
+                _set_warm_error(f"{type(exc).__name__}: {exc}", warm_state)
             finally:
                 done.set()
 
         t = threading.Thread(target=_do, daemon=True, name="aurix-core-warm-do")
         t.start()
         if not done.wait(timeout=float(AURIX_WARM_TIMEOUT_S)):
-            if _CORE_MOD is None:
-                _CORE_WARM_ERROR = (
-                    f"Backend warm timed out after {AURIX_WARM_TIMEOUT_S:.0f}s "
-                    "(import/SQL). Check Azure SQL, then restart Streamlit."
+            if AURIX_V2 or _CORE_MOD is None:
+                _set_warm_error(
+                    f"Backend warm timed out after {AURIX_WARM_TIMEOUT_S:.0f}s. "
+                    "Check backend connectivity, then restart Streamlit.",
+                    warm_state,
                 )
                 try:
                     from jev_trace import trace_stdout
 
-                    trace_stdout(_CORE_WARM_ERROR)
+                    trace_stdout(warm_state.get("error"))
                 except Exception:  # noqa: BLE001
                     pass
-            _CORE_WARM_DONE.set()
+            warm_done.set()
+        else:
+            warm_done.set()
         try:
-            if _CORE_MOD is not None:
+            if not AURIX_V2 and _CORE_MOD is not None:
                 _aurix_core(cache_token)
         except Exception:  # noqa: BLE001
             pass
@@ -932,10 +1000,15 @@ def _start_background_core_warm(cache_token: str) -> None:
 
 
 def _warm_status_label() -> str:
+    warm_error = (
+        _WARM_STATE.get("error") if AURIX_V2 else _CORE_WARM_ERROR
+    )
     if _CORE_WARM_DONE.is_set():
-        if _CORE_MOD is not None and not _CORE_WARM_ERROR:
+        if AURIX_V2 and not warm_error:
             return "Ready"
-        if _CORE_WARM_ERROR:
+        if _CORE_MOD is not None and not warm_error:
+            return "Ready"
+        if warm_error:
             return "Warm failed"
         return "Warm incomplete"
     return "Warming…"
@@ -950,11 +1023,16 @@ with st.sidebar:
         st.rerun()
     if st.button("🔄 Refresh Data", use_container_width=True):
         try:
-            core_ref = _aurix_core(_aurix_cache_token())
-            core_ref.clear_answer_cache()
-            from cache_manager import purge_disk_cache
+            if AURIX_V2:
+                from aurix.pipeline import clear_pipeline_cache
 
-            purge_disk_cache()
+                clear_pipeline_cache()
+            else:
+                core_ref = _aurix_core(_aurix_cache_token())
+                core_ref.clear_answer_cache()
+                from cache_manager import purge_disk_cache
+
+                purge_disk_cache()
             st.toast("Cache cleared — next answers use fresh database data.")
         except Exception:  # noqa: BLE001
             st.toast("Could not refresh cache.")
@@ -1008,11 +1086,13 @@ if pending_q:
             with st.chat_message("assistant", avatar=_ASSISTANT_AVATAR):
                 with st.status(connect_label, expanded=True, state="running"):
                     st.caption("Warming backend (one-time)…")
+            time.sleep(1)
             st.rerun()
 
-        if _CORE_WARM_ERROR and _CORE_MOD is None:
+        warm_error = _WARM_STATE.get("error") if AURIX_V2 else _CORE_WARM_ERROR
+        if warm_error and _CORE_MOD is None:
             err_out = _warm_error_response(
-                f"Backend warm failed: {_CORE_WARM_ERROR}"
+                f"Backend warm failed: {warm_error}"
             )
             st.session_state.messages.append(
                 {

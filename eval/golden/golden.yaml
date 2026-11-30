@@ -159,6 +159,8 @@ items:
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30
+  accept_clarify_datasets: [hr_employees]
+  note: "Multiple datasets hold employee/headcount (hr_employees, ase_commercial, gcc_hackathon_extra, di_operations) — CLARIFY offering hr_employees is an accepted pass."
 - id: S13
   kind: scalar
   question: What is the average employee salary?
@@ -171,6 +173,8 @@ items:
   status: ok
   needs_review: true
   source: live_readonly_2026-11-30
+  accept_clarify_datasets: [hr_employees]
+  note: "Salary/employee measures also appear under ASE/GCC/DI glossaries — CLARIFY offering hr_employees is an accepted pass."
 - id: S14
   kind: scalar
   question: How many flights are scheduled?
@@ -376,29 +380,23 @@ items:
   kind: breakdown
   question: Which food products have the most reviews?
   dataset: food_reviews
-  sql: SELECT TOP (5) ProductId, COUNT(*) AS n_reviews, AVG(CAST(Score AS decimal(18,4)))
-    AS avg_score FROM [test_vectorSupport].[FoodReviews] GROUP BY ProductId ORDER
-    BY n_reviews DESC, ProductId
+  sql: SELECT TOP (5) ProductId, COUNT(*) AS n_reviews FROM [test_vectorSupport].[FoodReviews]
+    GROUP BY ProductId ORDER BY n_reviews DESC, ProductId
   expected:
   - ProductId: B003VXFK44
     n_reviews: 455
-    avg_score: 3.934065
   - ProductId: B006N3IG4K
     n_reviews: 455
-    avg_score: 3.934065
   - ProductId: B001LG945O
     n_reviews: 347
-    avg_score: 3.504322
   - ProductId: B005K4Q1VI
     n_reviews: 324
-    avg_score: 3.959876
   - ProductId: B001RVFDOO
     n_reviews: 305
-    avg_score: 4.419672
-  expected_display: B003VXFK44=455 reviews (avg 3.93); B006N3IG4K=455 (3.93); B001LG945O=347
-    (3.50); B005K4Q1VI=324 (3.96); B001RVFDOO=305 (4.42)
-  used: test_vectorSupport.FoodReviews.ProductId, Score
-  filters: TOP 5 by COUNT(*); AVG(CAST Score AS decimal)
+  expected_display: B003VXFK44=455; B006N3IG4K=455; B001LG945O=347; B005K4Q1VI=324; B001RVFDOO=305
+    (question asks for most reviews only — not average score)
+  used: test_vectorSupport.FoodReviews.ProductId
+  filters: TOP 5 by COUNT(*)
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30
@@ -432,10 +430,14 @@ items:
   dataset: ubo_ownership
   sql: SELECT control_type, COUNT(*) AS n FROM [dbo].[ubo_ownership_relationships]
     GROUP BY control_type ORDER BY n DESC
-  expected: see review (32 edges; Equity ownership=14 dominant)
-  expected_display: Equity ownership=14 edges; Shareholder=3; others≤2 each (sum=32)
+  expected:
+  - control_type: Equity ownership
+    n: 14
+  - control_type: Shareholder
+    n: 3
+  expected_display: Equity ownership=14; Shareholder=3 (question asks split by control type — not total 32)
   used: dbo.ubo_ownership_relationships.control_type
-  filters: GROUP BY control_type; sum(n)=32
+  filters: GROUP BY control_type
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30
@@ -625,13 +627,14 @@ items:
   expected_display: 'doc=DuPont_Semantic_Data.pdf (Azure Search dupont_email_demo)
     || For defective products, a full refund or replacement will be issued upon inspection
     (returns otherwise: within 30 days for unused/undamaged with proof of purchase
-    and original packaging).'
+    and original packaging). Chunk has NO 7-day window — do not invent 7 days.'
   used: Azure Search index dupont_email_demo
   filters: 'search: return policy damaged/defective'
   status: doc-checked
   needs_review: false
   source: live_readonly_2026-11-30
-  note: null
+  note: 'Verified chunk (DuPont_Semantic_Data.pdf): Returns within 30 days unused/undamaged;
+    defective → full refund or replacement upon inspection. No 7-day fact in source.'
 - id: D02
   kind: docs_or_oos
   question: What steps should I follow to return unused Corian?
@@ -724,7 +727,7 @@ items:
   source: live_readonly_2026-11-30
 - id: E02
   kind: edge
-  question: What is the total for order ORDER_DOES_NOT_EXIST_99999?
+  question: What is the total for Dupont order ORDER_DOES_NOT_EXIST_99999?
   dataset: dupont_email
   sql: SELECT Order_ID, Total_Amount FROM [dupoint_email_data].[Orders] WHERE Order_ID='ORDER_DOES_NOT_EXIST_99999'
   expected: []
@@ -738,18 +741,13 @@ items:
   kind: edge
   question: What is the order total for Dupont order O1000?
   dataset: dupont_email
-  sql: SELECT Order_ID, COUNT(*) AS n_lines, SUM(TRY_CAST(Total_Amount AS float))
-    AS order_total FROM [dupoint_email_data].[Orders] WHERE Order_ID='O1000' GROUP
-    BY Order_ID
-  expected:
-    Order_ID: O1000
-    n_lines: 1
-    order_total: 5663.5
-  expected_display: 5663.50 NEEDS_REVIEW (currency unknown in descriptions.yaml) (Order_ID
-    unique; 1 line)
+  sql: SELECT SUM(TRY_CAST(Total_Amount AS float)) AS order_total FROM [dupoint_email_data].[Orders]
+    WHERE Order_ID='O1000'
+  expected: 5663.5
+  expected_display: 5663.50 NEEDS_REVIEW (currency unknown in descriptions.yaml)
+    (question asks for order total only — not line count)
   used: dupoint_email_data.Orders.Order_ID, Total_Amount
-  filters: Order_ID unique in table (20 orders / 20 distinct); O1000 → 1 line; TRY_CAST
-    drops=0
+  filters: Order_ID='O1000'; TRY_CAST drops=0
   status: ok
   needs_review: true
   source: live_readonly_2026-11-30
@@ -790,29 +788,24 @@ items:
   kind: join
   question: Which retail categories have the most stock on hand?
   dataset: retail_store
-  sql: SELECT TOP (5) c.category_name, COUNT(p.product_name) AS n_products, SUM(p.stock_quantity)
-    AS stock FROM [retail].[Products] p JOIN [retail].[Category] c ON p.category_id
-    = c.category_id GROUP BY c.category_name ORDER BY stock DESC
+  sql: SELECT TOP (5) c.category_name, SUM(p.stock_quantity) AS stock FROM [retail].[Products]
+    p JOIN [retail].[Category] c ON p.category_id = c.category_id GROUP BY c.category_name
+    ORDER BY stock DESC
   expected:
   - category_name: Electronics
-    n_products: 158
     stock: 40455
   - category_name: Books
-    n_products: 154
     stock: 39131
   - category_name: Automobile
-    n_products: 147
     stock: 36634
   - category_name: Video Games
-    n_products: 144
     stock: 36469
   - category_name: Clothing
-    n_products: 134
     stock: 35038
-  expected_display: Electronics=40455 units (158 products); Books=39131; Automobile=36634;
-    Video Games=36469; Clothing=35038
+  expected_display: Electronics=40455; Books=39131; Automobile=36634; Video Games=36469;
+    Clothing=35038
   used: retail.Products.stock_quantity JOIN retail.Category.category_name
-  filters: JOIN on category_id; TOP 5 by SUM(stock)
+  filters: JOIN on category_id; TOP 5 by SUM(stock); category+stock only (n_products not asked)
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30
@@ -820,52 +813,46 @@ items:
   kind: percentage
   question: What percentage of employees are in each department?
   dataset: hr_employees
-  sql: SELECT department, COUNT(*) AS n, CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER()
-    AS decimal(10,2)) AS pct FROM [dbo].[employees] GROUP BY department ORDER BY n
-    DESC
+  sql: SELECT department, CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER() AS decimal(10,2))
+    AS pct FROM [dbo].[employees] GROUP BY department ORDER BY pct DESC
   expected:
   - department: Engineering
-    n: 20
     pct: 20.0
   - department: Marketing
-    n: 16
     pct: 16.0
   - department: Sales
-    n: 15
     pct: 15.0
   - department: Security
-    n: 15
     pct: 15.0
   - department: HR
-    n: 14
     pct: 14.0
   - department: IT
-    n: 7
     pct: 7.0
   - department: Management
-    n: 7
     pct: 7.0
   - department: Operations
-    n: 6
     pct: 6.0
   expected_display: Engineering=20.00%; Marketing=16.00%; Sales=15.00%; Security=15.00%;
     HR=14.00%; IT=7.00%; Management=7.00%; Operations=6.00%
   used: dbo.employees.department
-  filters: 100*COUNT/SUM(COUNT) OVER(); sum pct=100
+  filters: department + pct only (counts not asked); sum pct=100
+  note: 'Round-5 answer+SQL was pct-as-fraction 0.20 without n: SELECT e.department,
+    COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS department_employee_pct FROM dbo.employees
+    GROUP BY e.department'
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30
 - id: X05
   kind: followup
-  question: (Follow-up after A01 clarify pick [1] retail_store) What is total stock
-    for Electronics only?
+  question: What is total stock for Electronics only?
   dataset: retail_store
+  dataset_pick: retail_store
   sql: SELECT SUM(p.stock_quantity) AS stock FROM [retail].[Products] p JOIN [retail].[Category]
     c ON p.category_id = c.category_id WHERE c.category_name = 'Electronics'
   expected: 40455
   expected_display: 40455 units
   used: retail.Products.stock_quantity + retail.Category.category_name
-  filters: after clarify pick retail_store; category_name='Electronics'
+  filters: eval passes dataset_pick=retail_store from item; category_name='Electronics'
   status: ok
   needs_review: false
   source: live_readonly_2026-11-30

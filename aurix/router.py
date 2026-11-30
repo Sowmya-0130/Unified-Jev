@@ -1,10 +1,9 @@
 """S4 routing via JEV only — low confidence / error → BOTH."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Literal
 
+from aurix.executor import run_with_timeout
 from aurix.trace import get_trace
 
 Route = Literal["SQL", "DOCS", "BOTH"]
@@ -20,7 +19,6 @@ def _map_choice(choice: str | None) -> Route | None:
         return "DOCS"
     if c in {"both", "hybrid", "sql+docs", "sql_and_docs"}:
         return "BOTH"
-    # OpenJev sometimes returns long labels
     if "both" in c or "hybrid" in c:
         return "BOTH"
     if "doc" in c or "search" in c:
@@ -47,11 +45,12 @@ def route_question(
     result: dict | None = None
     for attempt in range(2):
         try:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                fut = pool.submit(_once)
-                result = fut.result(timeout=max(0.5, timeout_s))
+            result = run_with_timeout(_once, max(0.5, timeout_s))
             break
-        except (FuturesTimeout, Exception) as exc:  # noqa: BLE001
+        except TimeoutError:
+            tr.mark("route_timeout", attempt=attempt)
+            result = None
+        except Exception as exc:  # noqa: BLE001
             tr.mark("route_error", attempt=attempt, error=type(exc).__name__)
             result = None
     if not result:

@@ -1,0 +1,169 @@
+version: 2
+generated_at: '2026-11-30T18:00:00+00:00'
+note: Round-8 held-out set; 15 questions not in golden.yaml; live readonly expecteds double-checked.
+counts:
+  total: 15
+items:
+- id: H01
+  kind: scalar
+  question: What is the average flight ticket price in INR?
+  dataset: flights
+  sql: SELECT AVG(CAST(price_inr AS float)) AS avg_price FROM [dbo].[flights]
+  expected: 4537.931034482759
+  expected_display: ~4537.93 INR
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H02
+  kind: breakdown
+  question: How many flights does each airline operate in the sample?
+  dataset: flights
+  sql: SELECT airline, COUNT(*) AS n FROM [dbo].[flights] GROUP BY airline ORDER BY n DESC
+  expected:
+  - airline: Air India
+    n: 13
+  - airline: IndiGo
+    n: 13
+  - airline: Vistara
+    n: 3
+  expected_display: Air India=13; IndiGo=13; Vistara=3
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H03
+  kind: scalar
+  question: How many mutual fund rows are in the AON table?
+  dataset: aon_funds
+  sql: SELECT COUNT(*) AS n FROM [dbo].[AON_mf_sql_data]
+  expected: 821
+  expected_display: 821
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H04
+  kind: scalar
+  question: What is the total available shares across Northern Trust borrow inventory?
+  dataset: northern_trust
+  sql: SELECT SUM(CAST(available_shares AS float)) AS total_shares FROM [northern_trust_data].[securities_borrow_inventory]
+  expected: 130386707.0
+  expected_display: 130386707 shares
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H05
+  kind: scalar
+  question: What is the average availability metric in the KHC OEE sample?
+  dataset: khc_oee
+  sql: SELECT AVG(CAST(availability AS float)) AS avg_availability FROM [dbo].[KHC_OEE_Data]
+  expected: 0.87316
+  expected_display: ~0.873
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H06
+  kind: breakdown
+  question: Which medical conditions appear most often in the healthcare records?
+  dataset: healthcare
+  sql: SELECT TOP 5 [Medical Condition] AS medical_condition, COUNT(*) AS n FROM [dbo].[HealthcareData] GROUP BY [Medical Condition] ORDER BY n DESC
+  expected:
+  - medical_condition: Arthritis
+    n: 9308
+  - medical_condition: Diabetes
+    n: 9304
+  - medical_condition: Hypertension
+    n: 9245
+  - medical_condition: Obesity
+    n: 9231
+  - medical_condition: Cancer
+    n: 9227
+  expected_display: Arthritis=9308; Diabetes=9304; Hypertension=9245; Obesity=9231; Cancer=9227
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H07
+  kind: scalar
+  question: Dupont Tyvek ki total quantity kitni hai?
+  dataset: dupont_email
+  sql: SELECT SUM(CAST(Quantity AS float)) AS qty FROM [dupoint_email_data].[Orders] WHERE Product_Name LIKE '%Tyvek%'
+  expected: 162.0
+  expected_display: 162
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H08
+  kind: followup
+  question: And what is the average salary?
+  dataset: hr_employees
+  dataset_pick: hr_employees
+  sql: SELECT AVG(CAST(salary AS float)) AS avg_salary FROM [dbo].[employees]
+  expected: 108770.0
+  expected_display: 108770
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H09
+  kind: ambiguous
+  question: Show me inventory levels
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: retail_store · intellitag · After picking retail_store stock'
+  clarify_term: inventory
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+- id: H10
+  kind: ambiguous
+  question: What is total amount?
+  dataset: (clarify)
+  sql: null
+  expected_display: 'CLARIFY: unified_email · demo_orders_mini · After picking unified_email Total_Amount'
+  status: ok
+  needs_review: false
+  source: glossary_v3_core
+- id: H11
+  kind: docs_or_oos
+  question: What is the maternity leave entitlement for an offshore employee?
+  dataset: hr_docs_sql
+  sql: null
+  expected_display: doc=Maternity_Leave_and_Paternity_Leave_policy-Offshore.pdf || offshore maternity leave entitlement weeks or days
+  status: doc-checked
+  needs_review: true
+  source: live_readonly_2026-11-30_r8
+- id: H12
+  kind: docs_or_oos
+  question: Summarize the Dupont return policy for unused product
+  dataset: dupont_docs
+  sql: null
+  expected_display: doc=DuPont_Semantic_Data.pdf || unused product return policy packaging
+  status: doc-checked
+  needs_review: true
+  source: live_readonly_2026-11-30_r8
+- id: H13
+  kind: docs_or_oos
+  question: What is stored in the Unified_Eval_Data scoring table?
+  dataset: eval_harness
+  sql: null
+  expected_display: Out of scope — internal eval harness
+  status: ok
+  needs_review: false
+  source: datasets_internal
+- id: H14
+  kind: edge
+  question: What is the total for Dupont order ORDER_MISSING_XYZ_999?
+  dataset: dupont_email
+  sql: SELECT SUM(CAST(Total_Amount AS float)) AS amt FROM [dupoint_email_data].[Orders] WHERE Order_ID = 'ORDER_MISSING_XYZ_999'
+  expected: null
+  expected_display: no rows for missing order id
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8
+- id: H15
+  kind: scalar
+  question: How many UBO registry entities exist?
+  dataset: ubo_ownership
+  sql: SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]
+  expected: 32
+  expected_display: 32
+  status: ok
+  needs_review: false
+  source: live_readonly_2026-11-30_r8

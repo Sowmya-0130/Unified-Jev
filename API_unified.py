@@ -30,6 +30,9 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+AURIX_V2 = _env_bool("AURIX_V2", True)
+
+
 def _env_int(name: str, default: int = 0) -> int:
     raw = _env(name)
     if not raw:
@@ -346,8 +349,8 @@ JEV_S3_CACHE_VERSION      = (_env("JEV_S3_CACHE_VERSION") or "").strip()
 PIPELINE_CACHE_EPOCH = (_env("PIPELINE_CACHE_EPOCH") or "c93").strip() or "c93"
 # Always-warm: import+catalog before first ask (workers wait; no cold import on ask path).
 AURIX_EAGER_WARM = _env_bool("AURIX_EAGER_WARM", True)
-AURIX_WARM_TIMEOUT_S = max(5.0, _env_float("AURIX_WARM_TIMEOUT_S", 45.0))
-AURIX_WARM_WAIT_S = max(1.0, _env_float("AURIX_WARM_WAIT_S", 45.0))
+AURIX_WARM_TIMEOUT_S = max(5.0, _env_float("AURIX_WARM_TIMEOUT_S", 120.0))
+AURIX_WARM_WAIT_S = max(1.0, _env_float("AURIX_WARM_WAIT_S", 120.0))
 SEMANTIC_CACHE_ENABLED    = _env_bool("SEMANTIC_CACHE_ENABLED", True)
 SEMANTIC_CACHE_DB_PATH    = (_env("SEMANTIC_CACHE_DB_PATH") or "").strip()
 _ttl_h = _env("SEMANTIC_CACHE_TTL_HOURS")

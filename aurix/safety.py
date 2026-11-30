@@ -1,10 +1,9 @@
-"""S1: regex blocklist first, then JEV — fail-closed."""
+"""S1: regex blocklist first, then JEV — TimeoutError propagates for retry."""
 from __future__ import annotations
 
 import re
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FuturesTimeout
 
+from aurix.executor import run_with_timeout
 from aurix.status import Status
 from aurix.trace import get_trace
 
@@ -24,7 +23,7 @@ def regex_block(question: str) -> bool:
 
 
 def check_safety(question: str, *, timeout_s: float = 3.0) -> tuple[Status | None, str]:
-    """Return (REFUSED, reason) or (None, ok). Fail-closed on JEV error/timeout."""
+    """Return (REFUSED, reason) or (None, ok). TimeoutError propagates to caller for retry."""
     tr = get_trace()
     if regex_block(question):
         tr.mark("safety_regex_block")
@@ -32,13 +31,10 @@ def check_safety(question: str, *, timeout_s: float = 3.0) -> tuple[Status | Non
     try:
         from jev_client import jev_safety_check
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(jev_safety_check, question)
-            try:
-                result = fut.result(timeout=max(0.5, timeout_s))
-            except FuturesTimeout:
-                tr.mark("safety_timeout_fail_closed")
-                return Status.REFUSED, "safety check timed out"
+        result = run_with_timeout(jev_safety_check, max(0.5, timeout_s), question)
+    except TimeoutError:
+        tr.mark("safety_timeout")
+        raise
     except Exception as exc:  # noqa: BLE001
         tr.mark("safety_error_fail_closed", error=type(exc).__name__)
         return Status.REFUSED, "safety check unavailable"

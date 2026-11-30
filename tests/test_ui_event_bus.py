@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import queue
+import threading
+from contextvars import copy_context
 
 import time
 
@@ -41,3 +43,25 @@ def test_drain_for_returns_queued_events():
         assert events[0]["stage"] == "understanding"
     finally:
         detach_queue()
+
+
+def test_progress_queues_are_isolated_across_worker_contexts():
+    first: queue.SimpleQueue = queue.SimpleQueue()
+    second: queue.SimpleQueue = queue.SimpleQueue()
+    attach_queue(first)
+    first_context = copy_context()
+    attach_queue(second)
+    second_context = copy_context()
+    detach_queue()
+
+    workers = [
+        threading.Thread(target=first_context.run, args=(push_progress, "first")),
+        threading.Thread(target=second_context.run, args=(push_progress, "second")),
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+    assert [event["stage"] for event in drain_all(first)] == ["first"]
+    assert [event["stage"] for event in drain_all(second)] == ["second"]
