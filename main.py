@@ -58,6 +58,15 @@ import streamlit as st
 
 from API_unified import AURIX_LOGO_URL, AURIX_V2
 
+
+@st.cache_resource(show_spinner=False)
+def _warm_v2_runtime_once() -> bool:
+    from aurix.pipeline import warm_runtime
+
+    warm_runtime()
+    return True
+
+
 _WARM_BACKEND = "v2" if AURIX_V2 else "v1"
 _WARM_STATE = st.session_state.get("_AURIX_WARM_STATE")
 if not isinstance(_WARM_STATE, dict) or _WARM_STATE.get("backend") != _WARM_BACKEND:
@@ -76,6 +85,20 @@ def _set_warm_error(message: str | None, state: dict | None = None) -> None:
     _CORE_WARM_ERROR = message
     target = state if state is not None else _WARM_STATE
     target["error"] = message
+
+
+def _ensure_v2_runtime_warm() -> None:
+    if not AURIX_V2 or _CORE_WARM_DONE.is_set():
+        return
+    try:
+        _warm_v2_runtime_once()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("v2 startup warm failed")
+        _set_warm_error(f"{type(exc).__name__}: {exc}")
+    else:
+        _set_warm_error(None)
+    finally:
+        _CORE_WARM_DONE.set()
 
 
 def _aurix_cache_token() -> str:
@@ -853,6 +876,9 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+if AURIX_V2:
+    _ensure_v2_runtime_warm()
+
 st.markdown(
     """
 <style>
@@ -1014,6 +1040,56 @@ def _warm_status_label() -> str:
     return "Warming…"
 
 
+@st.fragment(run_every=0.5)
+def _render_active_pipeline_job(pending_q: str) -> None:
+    from progress_ui import STAGE_UNDERSTANDING, USER_PROGRESS_LABELS
+
+    thinking_label = USER_PROGRESS_LABELS.get(STAGE_UNDERSTANDING, "Thinking...")
+    prior = st.session_state.get("_pipeline_job")
+    status_label = (
+        str(prior.get("status") or thinking_label)
+        if isinstance(prior, dict)
+        else thinking_label
+    )
+
+    def _status_from_event(ev: dict, job_ref: dict) -> None:
+        if ev.get("kind") != "progress":
+            return
+        label = USER_PROGRESS_LABELS.get(str(ev.get("stage") or ""))
+        if label:
+            job_ref["status"] = label
+
+    with st.chat_message("assistant", avatar=_ASSISTANT_AVATAR):
+        with st.status(status_label, expanded=True) as run_status:
+            st.caption("Working on your question…")
+            job = _ensure_pipeline_job(pending_q)
+            if not job.get("status"):
+                job["status"] = thinking_label
+            fresh_output = _poll_pipeline_job(
+                job,
+                on_progress=lambda ev: _status_from_event(ev, job),
+            )
+            if fresh_output is None:
+                run_status.update(
+                    label=str(job.get("status") or status_label),
+                    state="running",
+                )
+                return
+            run_status.update(label="Complete", state="complete", expanded=False)
+
+    assistant_text = _assistant_text_from_output(fresh_output)
+    st.session_state.messages.append(
+        {
+            "role": "assistant",
+            "content": assistant_text,
+            "output": fresh_output,
+        }
+    )
+    _append_chat_turn(pending_q, fresh_output)
+    _clear_pipeline_job()
+    st.rerun()
+
+
 with st.sidebar:
     st.image(AURIX_LOGO_URL, width=48)
     st.markdown("**AURIX**")
@@ -1048,8 +1124,10 @@ st.markdown(
     "### AURIX — Unified Retrieval & Intelligence",
 )
 
-# After chrome is scheduled: always-warm core/catalog (ask path only waits).
-_start_background_core_warm(_cache_tok)
+# The legacy backend retains its background warm path. V2 is synchronously warmed
+# through the process-wide cache before the first question can be submitted.
+if not AURIX_V2:
+    _start_background_core_warm(_cache_tok)
 
 _last_user_q = ""
 for _msg_idx, message in enumerate(st.session_state.messages):
@@ -1104,54 +1182,7 @@ if pending_q:
             _append_chat_turn(pending_q, err_out)
             st.rerun()
 
-        _prior = st.session_state.get("_pipeline_job")
-        status_label = (
-            str(_prior.get("status") or thinking_label)
-            if isinstance(_prior, dict)
-            else thinking_label
-        )
-
-        def _status_from_event(ev: dict, job_ref: dict) -> None:
-            if ev.get("kind") != "progress":
-                return
-            stage = str(ev.get("stage") or "")
-            label = USER_PROGRESS_LABELS.get(stage)
-            if label:
-                job_ref["status"] = label
-
-        with st.chat_message("assistant", avatar=_ASSISTANT_AVATAR):
-            with st.status(status_label, expanded=True) as run_status:
-                st.caption("Working on your question…")
-                job = _ensure_pipeline_job(pending_q)
-                if not job.get("status"):
-                    job["status"] = thinking_label
-                fresh_output = _poll_pipeline_job(
-                    job,
-                    on_progress=lambda ev: _status_from_event(ev, job),
-                )
-                if fresh_output is None:
-                    run_status.update(
-                        label=str(job.get("status") or status_label),
-                        state="running",
-                    )
-                else:
-                    run_status.update(
-                        label="Complete", state="complete", expanded=False
-                    )
-        if fresh_output is None:
-            st.rerun()
-        else:
-            assistant_text = _assistant_text_from_output(fresh_output)
-            st.session_state.messages.append(
-                {
-                    "role": "assistant",
-                    "content": assistant_text,
-                    "output": fresh_output,
-                }
-            )
-            _append_chat_turn(pending_q, fresh_output)
-            _clear_pipeline_job()
-            st.rerun()
+        _render_active_pipeline_job(pending_q)
     except Exception:  # noqa: BLE001
         import traceback
 
