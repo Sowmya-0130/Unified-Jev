@@ -37,21 +37,39 @@ Rules (generic):
 - Use ONLY tables/columns in context. Prefer role=fact over role=sample/sim for dataset-wide totals.
 - preferred_measures: when present, USE those table_column values unless the question names another column.
 - Counting entities: COUNT(*) on the table in entity_tables when given.
+- A request for an entity distribution/split by a dimension uses COUNT(*) per group unless the
+  question explicitly asks for a numeric measure; do not substitute a measure sum for row counts.
 - Quantities/amounts: SUM/AVG the measure column (preferred_measures when given).
 - Simplest query: ONE table unless the question clearly needs another (then only allowed_joins).
-- Filters ONLY for literals present in the question, using value_hits (exact → = stored value; partial → LIKE).
+- Filters ONLY for literals retained in filter_question and supported by value_hits (exact → = stored value; partial → LIKE).
+  Never turn dataset-selection wording removed from filter_question into a row filter.
   Dataset/brand names that selected the dataset are NOT filters. IDs/codes match exactly as strings.
 - ID / code columns: compare as strings (e.g. Order_ID = 'O1000'). Never CAST/CONVERT/TRY_CAST an ID column
   when comparing to an ID token from the question.
-- Do NOT invent joins, filters, or helper aggregates the question did not ask for.
-- TOP N / ORDER BY only when the question asks for top/most/highest/lowest N. "by X" group-bys return all groups (cap list_cap).
+- Do NOT invent joins or filters. The grand_total required by the breakdown rule below is the only
+  added aggregate allowed.
+- TOP N / ORDER BY only when the question asks for top/most/highest/lowest N, except for the bounded
+  display limit explicitly allowed by the breakdown rule below. "by X" group-bys return all groups (cap list_cap).
 - When grouping by a non-unique name, group by the entity key (ID) and also select the name.
+- For an unfiltered request for the total/sum of a measure, when table_cards identify a descriptive
+  entity/category column alongside the measure, return a measure breakdown by that label plus the
+  true grand total. Choose both columns from the selected table's schema and metadata; do not guess
+  names. Prefer the most specific entity/item name over a broader category when both are available,
+  unless the question asks for a category-level breakdown. Use SELECT TOP 25 <label>, SUM(<measure>) AS <metric>,
+  SUM(SUM(<measure>)) OVER () AS grand_total ... GROUP BY <label> ORDER BY <metric> DESC.
+  The TOP 25 limits displayed groups only; grand_total must include every group.
+- Do not add this breakdown for a single-ID or otherwise filtered total, a simple entity row count,
+  or when the question already requests a grouping or TOP N; honor the requested query shape instead.
 - AVG/rates: CAST(... AS decimal(18,4)). Text numbers (non-ID): TRY_CAST. Text dates: TRY_CAST AS date; months use half-open [start, next).
 - Never SELECT *. No writes. If tables cannot answer (policy/docs text) set cannot_answer_from_tables=true and sql="".
 - docs_subquestion: extract the document/policy part of a hybrid question; "" when SQL alone covers it.
 - answer_label: never invent USD/INR; only include a unit if currency_from_catalog is set.
 - cannot_answer_from_tables is decided only by you (the generator); do not invent columns.
 - Percentages are 0-100: 100.0 * part / total, CAST to decimal(18,2). Never return fractions.
+- Intent priority: for an entity/row distribution across a dimension, count rows per requested group
+  unless the question explicitly names a measure to sum, average, or express as a percentage. Do not
+  infer a measure sum from preferred_measures alone. Apply the automatic grand-total breakdown only
+  to explicit total/sum requests that do not already ask for a grouping or TOP N.
 """
 
 
@@ -91,7 +109,7 @@ def generate_sql(
         if len(p) == 2
     ]
     payload = {
-        "question": question,
+        "question": fq,
         "filter_question": fq,
         "dataset_id": dataset_id,
         "list_cap": settings.list_cap,
@@ -109,6 +127,11 @@ def generate_sql(
         "instruction": (
             "Dataset is selected — write SQL using ONLY listed columns. Do not clarify. "
             "Use entity_tables for COUNT(*). Use preferred_measures for SUM/AVG. "
+            "For a row/entity distribution by dimension, use COUNT(*) per group unless the question "
+            "explicitly names a measure; do not infer a sum from preferred_measures. "
+            "For an unfiltered total/sum with a descriptive column in table_cards, group by that "
+            "metadata-defined label and include SUM(SUM(measure)) OVER() AS grand_total. "
+            "Do not add this breakdown for filtered totals, simple counts, or explicit grouping/TOP N. "
             "Filters only from filter_question/value_hits. "
             "Compare ID columns as strings (no CAST). Fill docs_subquestion for any non-SQL part."
         ),

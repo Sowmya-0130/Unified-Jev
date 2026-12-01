@@ -50,7 +50,14 @@ def strip_dataset_name_tokens(kb: Knowledge, question: str) -> str:
     for d in kb.dataset_list():
         if kb.is_internal(d["id"]):
             continue
-        aliases.extend(dataset_aliases(kb, d["id"]))
+        dataset_names = dataset_aliases(kb, d["id"])
+        aliases.extend(dataset_names)
+        aliases.extend(
+            part.strip()
+            for name in dataset_names
+            for part in re.split(r"\s*/\s*", name)
+            if part.strip()
+        )
     aliases.sort(key=len, reverse=True)
     out = q
     for a in aliases:

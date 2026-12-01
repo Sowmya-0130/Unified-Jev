@@ -310,7 +310,7 @@ def validate_sql(
                     low = core.lower()
                     if low in allowed_lits or raw.lower() in allowed_lits:
                         continue
-                    if low in stored:
+                    if low in stored and low in (question or "").lower():
                         continue
                     if any(a and (a in low or low in a) for a in allowed_lits):
                         continue

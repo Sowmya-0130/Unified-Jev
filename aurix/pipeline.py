@@ -292,6 +292,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
         rows,
         plan,
         question,
+        sql=sql,
         allow_insight=False,
         llm_timeout_s=settings.llm_timeout_s,
         known_unit=unit,
