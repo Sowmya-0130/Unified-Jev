@@ -273,3 +273,86 @@ def test_clarify_pick_is_one_shot_across_dataset_followups(monkeypatch):
         "dupont_email",
         "ubo_ownership",
     ]
+
+
+def test_clarify_pick_reuses_question_without_duplicate_turn(monkeypatch):
+    import aurix.pipeline as pipeline
+
+    calls = []
+    question = "What is the total stock?"
+
+    def fake_run(query, *, session=None, **_kwargs):
+        dataset_pick = (session or {}).get("dataset_pick")
+        calls.append((query, dataset_pick))
+        if dataset_pick:
+            return {
+                "status": "OK",
+                "answer": "250,664",
+                "query_answer": "250,664",
+                "dataset": dataset_pick,
+            }
+        return {
+            "status": "CLARIFY",
+            "clarifying_question": "Which stock did you mean?",
+            "options": [
+                {
+                    "id": "retail_store",
+                    "dataset": "retail_store",
+                    "label": "Retail store & procurement",
+                }
+            ],
+            "request_id": "stock-clarify-request",
+        }
+
+    monkeypatch.setattr(pipeline, "warm_runtime", lambda: None)
+    monkeypatch.setattr(pipeline, "run_pipeline", fake_run)
+
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "main.py").run(
+        timeout=30
+    )
+    app.chat_input[0].set_value(question)
+    app.run(timeout=15)
+
+    def has_answer():
+        return any(
+            msg.get("role") == "assistant"
+            and "250,664" in str(msg.get("content") or "")
+            for msg in app.session_state.get("messages", [])
+        )
+
+    for _ in range(30):
+        if any(
+            button.label == "Retail store & procurement"
+            for button in app.button
+        ):
+            break
+        time.sleep(0.1)
+        app.run(timeout=15)
+    else:
+        raise AssertionError("CLARIFY option button did not render")
+
+    next(
+        button
+        for button in app.button
+        if button.label == "Retail store & procurement"
+    ).click()
+    app.run(timeout=15)
+    for _ in range(30):
+        if has_answer():
+            break
+        time.sleep(0.1)
+        app.run(timeout=15)
+
+    messages = list(app.session_state.get("messages", []))
+    user_messages = [msg for msg in messages if msg.get("role") == "user"]
+    assistant_messages = [msg for msg in messages if msg.get("role") == "assistant"]
+    assert has_answer()
+    assert calls == [(question, None), (question, "retail_store")]
+    assert len(user_messages) == 1
+    assert user_messages[0].get("dataset_selection") == "Retail store & procurement"
+    assert not any(
+        "Which stock did you mean?" in str(msg.get("content") or "")
+        for msg in assistant_messages
+    )

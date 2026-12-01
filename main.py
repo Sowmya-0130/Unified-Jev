@@ -261,21 +261,31 @@ def _display_answer_text(text: str) -> None:
         st.markdown(safe)
 
 
-def _render_answer_blocks(final_output: dict) -> None:
+def _render_answer_blocks(
+    final_output: dict,
+    *,
+    pending_q: str = "",
+    user_msg_idx: int | None = None,
+    assistant_msg_idx: int | None = None,
+) -> None:
     query_answer = _ui_text(final_output.get("query_answer"))
     llm_answer = _ui_text(final_output.get("llm_answer"))
     sections = final_output.get("both_sections")
 
-    # AURIX v2 CLARIFY → option buttons (session stores dataset pick)
+    # AURIX v2 CLARIFY → option buttons (selection is bound to this turn).
     if str(final_output.get("status") or "").upper() == "CLARIFY":
+        selection = final_output.get("_clarify_selection")
+        if isinstance(selection, dict):
+            st.caption(f"Selected: {_ui_text(selection.get('label'))}")
+            return
         cq = _ui_text(final_output.get("clarifying_question")) or "Which dataset should I use?"
         st.markdown(cq)
         opts = final_output.get("options") or []
-        pending_q = None
-        for msg in reversed(st.session_state.get("messages") or []):
-            if msg.get("role") == "user":
-                pending_q = _ui_text(msg.get("content"))
-                break
+        if not pending_q:
+            for msg in reversed(st.session_state.get("messages") or []):
+                if msg.get("role") == "user":
+                    pending_q = _ui_text(msg.get("content"))
+                    break
         cols = st.columns(min(3, max(1, len(opts))))
         for i, opt in enumerate(opts):
             label = _ui_text(opt.get("label") or opt.get("dataset") or f"option {i+1}")
@@ -283,10 +293,54 @@ def _render_answer_blocks(final_output: dict) -> None:
             label = label.replace("(guess — verify)", "").replace("(guess - verify)", "").strip()
             with cols[i % len(cols)]:
                 if st.button(label, key=f"aurix_clarify_{final_output.get('request_id')}_{i}"):
-                    st.session_state.aurix_dataset_pick = opt.get("dataset") or opt.get("id")
-                    if pending_q:
-                        st.session_state.messages.append({"role": "user", "content": pending_q})
-                    st.rerun()
+                    picked_ds = opt.get("dataset") or opt.get("id")
+                    if not pending_q or not picked_ds:
+                        st.error("Could not resolve the selected dataset.")
+                        return
+
+                    messages = list(st.session_state.get("messages") or [])
+                    if user_msg_idx is None:
+                        user_msg_idx = next(
+                            (
+                                idx
+                                for idx in range(len(messages) - 1, -1, -1)
+                                if messages[idx].get("role") == "user"
+                                and _ui_text(messages[idx].get("content")) == pending_q
+                            ),
+                            None,
+                        )
+                    if user_msg_idx is None or user_msg_idx >= len(messages):
+                        st.error("Could not find the question for this dataset choice.")
+                        return
+
+                    messages[user_msg_idx]["dataset_selection"] = label
+                    if (
+                        assistant_msg_idx is not None
+                        and 0 <= assistant_msg_idx < len(messages)
+                        and messages[assistant_msg_idx].get("role") == "assistant"
+                        and messages[assistant_msg_idx].get("output") is final_output
+                    ):
+                        messages.pop(assistant_msg_idx)
+                    st.session_state.messages = messages
+
+                    clarify_text = _assistant_text_from_output(final_output).strip()
+                    history = list(st.session_state.get("chat_history") or [])
+                    for history_idx in range(len(history) - 1, -1, -1):
+                        entry = history[history_idx]
+                        if (
+                            entry.get("user") == pending_q.strip()
+                            and entry.get("assistant") == clarify_text
+                        ):
+                            history.pop(history_idx)
+                            break
+                    st.session_state.chat_history = history
+                    st.session_state.pop("aurix_dataset_pick", None)
+                    final_output["_clarify_selection"] = {
+                        "dataset": str(picked_ds),
+                        "label": label,
+                    }
+                    _ensure_pipeline_job(pending_q, dataset_pick=str(picked_ds))
+                    st.rerun(scope="app")
         return
 
     answer = _ui_text(final_output.get("answer"))
@@ -516,6 +570,16 @@ def _render_assistant_body(
 
     header = _answer_header_line(final_output)
     rt = _response_type_key(final_output)
+    user_msg_idx = None
+    if msg_idx is not None:
+        user_msg_idx = next(
+            (
+                idx
+                for idx in range(msg_idx - 1, -1, -1)
+                if (st.session_state.messages[idx].get("role") or "") == "user"
+            ),
+            None,
+        )
     if rt == "combined" and (
         _ui_text(final_output.get("query_answer")) or _ui_text(final_output.get("llm_answer"))
     ):
@@ -525,7 +589,12 @@ def _render_assistant_body(
                 st.markdown(header)
             _display_answer_text(body)
         else:
-            _render_answer_blocks(final_output)
+            _render_answer_blocks(
+                final_output,
+                pending_q=question,
+                user_msg_idx=user_msg_idx,
+                assistant_msg_idx=msg_idx,
+            )
     else:
         qa = _ui_text(final_output.get("query_answer"))
         la = _ui_text(final_output.get("llm_answer"))
@@ -541,7 +610,12 @@ def _render_assistant_body(
                 st.markdown(header)
             _display_answer_text(body)
         else:
-            _render_answer_blocks(final_output)
+            _render_answer_blocks(
+                final_output,
+                pending_q=question,
+                user_msg_idx=user_msg_idx,
+                assistant_msg_idx=msg_idx,
+            )
 
     if msg_idx is not None:
         _feedback_controls(msg_idx, final_output, question)
@@ -826,7 +900,9 @@ def _run_pipeline_in_worker(
     return core.get_final_answer(question, chat_history=chat_history)
 
 
-def _ensure_pipeline_job(question: str) -> dict:
+def _ensure_pipeline_job(
+    question: str, *, dataset_pick: str | None = None
+) -> dict:
     """Start or reuse one pipeline job within the current Streamlit session."""
     import queue
     from contextvars import copy_context
@@ -835,7 +911,10 @@ def _ensure_pipeline_job(question: str) -> dict:
     from ui_event_bus import attach_queue
 
     session_key = _pipeline_session_key()
-    requested_dataset_pick = st.session_state.get("aurix_dataset_pick")
+    session_dataset_pick = st.session_state.get("aurix_dataset_pick")
+    requested_dataset_pick = (
+        dataset_pick if dataset_pick is not None else session_dataset_pick
+    )
     with _JOB_LOCK:
         job = _ACTIVE_JOB.get(session_key)
         if (
@@ -862,7 +941,9 @@ def _ensure_pipeline_job(question: str) -> dict:
     attach_queue(ui_q)
     cache_token = _aurix_cache_token()
     history = _backend_chat_history()
-    dataset_pick = st.session_state.pop("aurix_dataset_pick", None)
+    st.session_state.pop("aurix_dataset_pick", None)
+    st.session_state.pop("_pipeline_fragment_unmounting", None)
+    dataset_pick = requested_dataset_pick
     ex = ThreadPoolExecutor(max_workers=1)
     worker_context = copy_context()
     fut = ex.submit(
@@ -1099,6 +1180,8 @@ def _render_active_pipeline_job(pending_q: str) -> None:
         USER_PROGRESS_LABELS,
     )
 
+    if st.session_state.get("_pipeline_fragment_unmounting"):
+        return
     if _assistant_reply_exists_for(pending_q):
         return
     if AURIX_V2:
@@ -1114,6 +1197,8 @@ def _render_active_pipeline_job(pending_q: str) -> None:
             }
         )
         _append_chat_turn(pending_q, err_out)
+        _clear_pipeline_job()
+        st.session_state["_pipeline_fragment_unmounting"] = True
         st.rerun(scope="app")
         return
 
@@ -1142,7 +1227,12 @@ def _render_active_pipeline_job(pending_q: str) -> None:
             return
         with st.status(status_label, expanded=True) as run_status:
             st.caption("Working on your question…")
-            job = _ensure_pipeline_job(pending_q)
+            existing_pick = (
+                prior.get("dataset_pick")
+                if isinstance(prior, dict) and prior.get("question") == pending_q
+                else None
+            )
+            job = _ensure_pipeline_job(pending_q, dataset_pick=existing_pick)
             if not job.get("status"):
                 job["status"] = thinking_label
             fresh_output = _poll_pipeline_job(
@@ -1166,6 +1256,7 @@ def _render_active_pipeline_job(pending_q: str) -> None:
         }
     )
     _append_chat_turn(pending_q, fresh_output)
+    st.session_state["_pipeline_fragment_unmounting"] = True
     _clear_pipeline_job()
     st.rerun(scope="app")
 
@@ -1208,6 +1299,7 @@ st.markdown(
 )
 
 if prompt := st.chat_input("Ask about your data…", key="aurix_chat_input"):
+    st.session_state.pop("_pipeline_fragment_unmounting", None)
     st.session_state.messages.append({"role": "user", "content": prompt})
     if AURIX_V2 and _CORE_WARM_DONE.is_set() and not _WARM_STATE.get("error"):
         _ensure_pipeline_job(prompt)
@@ -1233,6 +1325,10 @@ for _msg_idx, message in enumerate(st.session_state.messages):
             from ui_sanitize import sanitize_user_visible
 
             st.markdown(sanitize_user_visible(_ui_text(message.get("content"))))
+            if message.get("dataset_selection"):
+                st.caption(
+                    f"Selected: {sanitize_user_visible(_ui_text(message['dataset_selection']))}"
+                )
 
 pending_q = _pending_user_question()
 if pending_q and not _assistant_reply_exists_for(pending_q):
