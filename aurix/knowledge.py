@@ -696,6 +696,10 @@ class Knowledge:
             boosts[ds] = min(0.45, boosts.get(ds, 0.0) + 0.15)
         return boosts
 
+    def warm_routing_indexes(self) -> None:
+        self.active_metadata_segments()
+        self._value_owners()
+
     def rank_datasets_for_question(
         self, question: str, *, candidates: set[str] | None = None
     ) -> list[tuple[str, float]]:

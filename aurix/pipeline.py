@@ -86,6 +86,7 @@ def _warm_runtime_locked() -> None:
         stats = kb.precompute_all_embeddings()
         if int(stats.get("datasets") or 0) == 0:
             errors.append("embeddings:0")
+        kb.warm_routing_indexes()
         n_docs = build_docs_index(kb, force=True)
         log.info("warm docs_index chunks=%s embed_stats=%s", n_docs, stats)
     except Exception as exc:  # noqa: BLE001
@@ -394,23 +395,30 @@ def _run_pipeline_inner(
     # Module-level executor — never `with ThreadPoolExecutor` around timed waits
     pool = get_executor()
     fut_s1 = submit_with_trace(pool, _s1)
-    fut_s4 = submit_with_trace(pool, _s4)
+    fut_s4 = None if dataset_pick else submit_with_trace(pool, _s4)
+
+    def _route_result() -> str:
+        if fut_s4 is None:
+            return "SQL"
+        try:
+            return fut_s4.result(timeout=max(2.0, settings.route_timeout_s * 2 + 4))
+        except (TimeoutError, FuturesTimeout):
+            fut_s4.cancel()
+            return "BOTH"
+
     try:
         blocked, reason = fut_s1.result(timeout=max(2.0, settings.safety_timeout_s * 2 + 4))
     except (TimeoutError, FuturesTimeout):
         fut_s1.cancel()
         blocked, reason = Status.REFUSED, user_safe_error("refused")
-    try:
-        route = fut_s4.result(timeout=max(2.0, settings.route_timeout_s * 2 + 4))
-    except (TimeoutError, FuturesTimeout):
-        fut_s4.cancel()
-        route = "BOTH"
 
     if blocked is not None:
         return _response(blocked, user_safe_error("refused"))
 
     ck = _cache_key(question, dataset_pick, settings.data_version)
     if ck in _CACHE and not session.get("bypass_cache"):
+        if fut_s4 is not None:
+            _route_result()
         hit = dict(_CACHE[ck])
         hit["cache_hit"] = True
         hit["latency_ms"] = get_trace().latency_ms
@@ -418,30 +426,43 @@ def _run_pipeline_inner(
 
     kb = load_knowledge()
 
-    if dataset_pick and route == "SQL" and not kb.is_internal(dataset_pick):
+    if dataset_pick:
+        if kb.is_internal(dataset_pick):
+            return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
         stripped = strip_dataset_name_tokens(kb, question)
         resp = _run_sql(kb, question, dataset_pick, stripped_q=stripped)
         if resp.get("cannot_answer_from_tables"):
-            docs_score, docs_chunks = retrieve_docs(
-                kb, question, top=kb.settings.docs_top_k
+            resp = _response(
+                Status.OUT_OF_SCOPE, user_safe_error("oos"), dataset=dataset_pick
             )
-            status, answer, sources = answer_docs(
-                kb, question, chunks=docs_chunks, score=docs_score
-            )
-            if answer and not str(answer).lower().startswith("not found"):
-                resp = _response(
-                    status, answer, dataset=dataset_pick, extras={"sources": sources}
-                )
-            else:
-                resp = _response(
-                    Status.OUT_OF_SCOPE, user_safe_error("oos"), dataset=dataset_pick
-                )
         if resp.get("status") == Status.OK.value:
             _cache_put(ck, resp)
         return resp
 
-    # One docs retrieval early (score + chunks); reuse later
-    docs_score, docs_chunks = retrieve_docs(kb, question, top=kb.settings.docs_top_k)
+    predecision = decide_dataset(
+        kb, question, docs_score=0.0, semantic_clarify=False
+    )
+    if predecision.kind == "OUT_OF_SCOPE":
+        return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
+
+    if predecision.kind == "CLARIFY":
+        route = _route_result()
+        if route == "SQL":
+            decision = predecision
+            docs_score, docs_chunks = 0.0, []
+            docs_future = None
+        else:
+            docs_future = submit_with_trace(
+                pool, retrieve_docs, kb, question, top=kb.settings.docs_top_k
+            )
+    else:
+        docs_future = submit_with_trace(
+            pool, retrieve_docs, kb, question, top=kb.settings.docs_top_k
+        )
+        route = _route_result()
+
+    if docs_future is not None:
+        docs_score, docs_chunks = docs_future.result()
 
     from aurix.dataset_decide import _named_dataset
 
@@ -462,9 +483,8 @@ def _run_pipeline_inner(
         _cache_put(ck, resp)
         return resp
 
-    decision = decide_dataset(
-        kb, question, session_dataset=dataset_pick, docs_score=docs_score
-    )
+    if predecision.kind != "CLARIFY" or docs_future is not None:
+        decision = decide_dataset(kb, question, docs_score=docs_score)
     stripped = decision.stripped_question or strip_dataset_name_tokens(kb, question)
 
     if decision.kind == "OUT_OF_SCOPE":

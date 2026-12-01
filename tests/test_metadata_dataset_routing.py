@@ -1,3 +1,4 @@
+import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -78,6 +79,114 @@ def test_explicit_dataset_sql_pick_skips_docs_discovery(monkeypatch):
     result = pipeline._run_pipeline_inner(
         "Count the rows",
         session={"dataset_pick": "hr_employees", "bypass_cache": True},
+    )
+
+    assert result["status"] == "OK"
+    assert result["dataset"] == "hr_employees"
+
+
+def test_glossary_clarify_skips_docs_retrieval(monkeypatch):
+    import aurix.pipeline as pipeline
+    from aurix.dataset_decide import DatasetDecision
+
+    monkeypatch.setattr(pipeline, "warm_runtime", lambda: None)
+    monkeypatch.setattr(pipeline, "load_knowledge", load_knowledge)
+    monkeypatch.setattr(pipeline, "_s1_with_retry", lambda *_args: (None, ""))
+    monkeypatch.setattr(pipeline, "_s4_safe", lambda *_args: "SQL")
+    monkeypatch.setattr(pipeline, "_CACHE", OrderedDict())
+    monkeypatch.setattr(
+        pipeline,
+        "decide_dataset",
+        lambda *_args, **_kwargs: DatasetDecision(
+            kind="CLARIFY",
+            term="orders",
+            options=[{"dataset": "retail_store", "label": "Retail"}],
+        ),
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "retrieve_docs",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("a SQL clarification should not retrieve docs")
+        ),
+    )
+
+    result = pipeline._run_pipeline_inner(
+        "How many orders are there?", session={"bypass_cache": True}
+    )
+
+    assert result["status"] == "CLARIFY"
+    assert result["options"][0]["dataset"] == "retail_store"
+
+
+def test_ambiguous_clarify_preflight_does_not_embed(monkeypatch):
+    kb = load_knowledge()
+
+    def unexpected_embedding(*_args, **_kwargs):
+        raise AssertionError("early clarification must not call embeddings")
+
+    monkeypatch.setattr(kb, "embed_cached", unexpected_embedding)
+    monkeypatch.setattr(kb, "embed", unexpected_embedding)
+
+    decision = decide_dataset(
+        kb,
+        "How many orders are there?",
+        docs_score=0.0,
+        semantic_clarify=False,
+    )
+
+    assert decision.kind == "CLARIFY"
+    assert decision.options
+
+
+def test_docs_retrieval_overlaps_route_classification(monkeypatch):
+    import aurix.pipeline as pipeline
+    from aurix.dataset_decide import DatasetDecision
+    from aurix.knowledge import Knowledge
+
+    docs_started = threading.Event()
+    kb = Knowledge(
+        settings=load_settings(),
+        datasets={
+            "datasets": [
+                {"id": "hr_employees", "tables": [{"schema": "dbo", "name": "employees"}]}
+            ]
+        },
+    )
+    monkeypatch.setattr(pipeline, "warm_runtime", lambda: None)
+    monkeypatch.setattr(pipeline, "load_knowledge", lambda: kb)
+    monkeypatch.setattr(pipeline, "_s1_with_retry", lambda *_args: (None, ""))
+    monkeypatch.setattr(
+        pipeline,
+        "decide_dataset",
+        lambda *_args, **_kwargs: DatasetDecision(
+            kind="USE", dataset="hr_employees"
+        ),
+    )
+
+    def wait_for_docs(*_args):
+        assert docs_started.wait(2), "docs retrieval did not overlap S4"
+        return "SQL"
+
+    def retrieve(*_args, **_kwargs):
+        docs_started.set()
+        return 0.0, []
+
+    monkeypatch.setattr(pipeline, "_s4_safe", wait_for_docs)
+    monkeypatch.setattr(pipeline, "_CACHE", OrderedDict())
+    monkeypatch.setattr(pipeline, "retrieve_docs", retrieve)
+    monkeypatch.setattr(
+        pipeline,
+        "_run_sql",
+        lambda _kb, _question, dataset, **_kwargs: {
+            "status": "OK",
+            "answer": "result",
+            "dataset": dataset,
+        },
+    )
+
+    result = pipeline._run_pipeline_inner(
+        "Count the rows in hr_employees", session={"bypass_cache": True}
     )
 
     assert result["status"] == "OK"

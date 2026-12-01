@@ -67,6 +67,8 @@ def _out_of_scope_mentioned(kb: Knowledge, question: str) -> bool:
         for segments in kb.active_metadata_segments().values()
         for segment in segments
     ]
+    # Keep phrase matches inside each segment while avoiding a scan of every segment per candidate.
+    active_metadata_text = "\0".join(f" {segment} " for segment in active_metadata)
     in_scope = {
         norm_text(str(t.get("name") or ""))
         for d in kb.dataset_list()
@@ -100,7 +102,7 @@ def _out_of_scope_mentioned(kb: Knowledge, question: str) -> bool:
             p = norm_text(cand)
             if (
                 len(p.split()) >= 2
-                and not any(phrase_in(blob, p) for blob in active_metadata)
+                and f" {p} " not in active_metadata_text
                 and not any(
                     s == p or s.endswith(" " + p) or p.endswith(" " + s)
                     for s in in_scope
@@ -192,6 +194,7 @@ def decide_dataset(
     *,
     session_dataset: str | None = None,
     docs_score: float | None = None,
+    semantic_clarify: bool = True,
 ) -> DatasetDecision:
     tr = get_trace()
     tr.stage_begin("clarify")
@@ -232,13 +235,32 @@ def decide_dataset(
                 continue
             if docs_score is not None and docs_score >= docs_thr:
                 break  # document question -> DOCS branch below
-            q_vec = kb.embed_cached(question)
-            vecs = kb.embed([kb.glossary_cand_text(c) for c in cands])
-            scored = sorted(
-                ((cosine(q_vec, vecs[i]) if q_vec and vecs[i] else 0.0, str(c["dataset"]), c)
-                 for i, c in enumerate(cands)),
-                key=lambda x: -x[0],
-            )
+            if semantic_clarify:
+                q_vec = kb.embed_cached(question)
+                vecs = kb.embed([kb.glossary_cand_text(c) for c in cands])
+                scored = sorted(
+                    (
+                        (
+                            cosine(q_vec, vecs[i]) if q_vec and vecs[i] else 0.0,
+                            str(c["dataset"]),
+                            c,
+                        )
+                        for i, c in enumerate(cands)
+                    ),
+                    key=lambda x: -x[0],
+                )
+            else:
+                q_terms = {singular(w) for w in norm_text(question).split()}
+                scored = []
+                for c in cands:
+                    c_terms = {
+                        singular(w)
+                        for w in norm_text(kb.glossary_cand_text(c)).split()
+                    }
+                    overlap = len(q_terms & c_terms)
+                    score = overlap / max(1, len(q_terms | c_terms))
+                    scored.append((score, str(c["dataset"]), c))
+                scored.sort(key=lambda x: -x[0])
             options, seen_ds = [], set()
             for sim, ds, c in scored:
                 if ds in seen_ds:
