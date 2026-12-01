@@ -27,10 +27,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import metadata  # noqa: F401 — ODBC first
-from metadata import fetch_dataframe_readonly, warm_odbc_connection
+import aurix.db as metadata  # noqa: F401 — ODBC first
+from aurix.db import fetch_dataframe_readonly, warm_odbc_connection
 
-from API_unified import (
+from aurix.config import (
     AZURE_SEARCH_SERVICE_ENDPOINT,
     IN_Name,
     SQL_QUERY_TIMEOUT_S,
@@ -114,7 +114,7 @@ def load_structure_map() -> dict[tuple[str, str], dict[str, Any]]:
 
 def llm_json(system: str, user: str) -> dict[str, Any]:
     """Azure chat → JSON. Uses max_completion_tokens only (gpt-5+ deployments)."""
-    from API_unified import (
+    from aurix.config import (
         AZURE_OPENAI_API_BASE,
         AZURE_OPENAI_API_KEY,
         AZURE_OPENAI_API_VERSION,
@@ -257,7 +257,7 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
 
 def _embed_texts(texts: list[str]) -> list[list[float]]:
-    from API_unified import (
+    from aurix.config import (
         AZURE_OPENAI_API_BASE,
         AZURE_OPENAI_API_KEY,
         AZURE_OPENAI_API_VERSION,

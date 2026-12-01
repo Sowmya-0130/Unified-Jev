@@ -9,7 +9,7 @@ from typing import Any
 
 from aurix.db import execute_readonly
 from aurix.knowledge import Knowledge, strip_guess
-from aurix.llm import chat_json
+from aurix.llm import chat_json, llm_timeline_detail
 from aurix.status import Status
 from aurix.trace import get_trace
 
@@ -122,7 +122,9 @@ def build_docs_index(kb: Knowledge, *, force: bool = False) -> int:
         except Exception:  # noqa: BLE001
             continue
     try:
-        from metadata import search_client
+        from aurix.db import get_search_client
+
+        search_client = get_search_client()
         logging.getLogger("aurix.docs").warning("docs Azure Search top=1000 cap")
         for r in search_client.search(search_text="*", top=1000):
             body = str(r.get("content") or "").strip()
@@ -160,15 +162,6 @@ def build_docs_index(kb: Knowledge, *, force: bool = False) -> int:
 
 def pdf_chunk_counts() -> dict[str, int]:
     return dict(Counter((c.get("source") or "?") for c in (_DOC_INDEX or [])))
-
-
-def _numbers_grounded(answer: str, chunks: list[dict[str, Any]]) -> bool:
-    answer_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", answer or ""))
-    if not answer_nums:
-        return True
-    context = "\n".join(str(c.get("content") or "") for c in chunks)
-    context_nums = set(re.findall(r"\b\d+(?:\.\d+)?\b", context))
-    return answer_nums <= context_nums
 
 
 def retrieve_docs(kb: Knowledge, query: str, *, top: int = 5) -> tuple[float, list[dict]]:
@@ -272,15 +265,18 @@ def answer_docs(
     if answer.lower().startswith("not found"):
         answer = ""
     sources = [str(s) for s in (data.get("sources") or [])]
+    detail = ", ".join(sources[:3])
+    usage = llm_timeline_detail("llm_answer_maker")
+    if usage:
+        detail = f"{usage} | {detail}" if detail else usage
     tr.step("llm_answer_maker (LLM)", "answer" if answer else "no answer",
-            ", ".join(sources[:3]), (_time.perf_counter() - _t0) * 1000)
+            detail, (_time.perf_counter() - _t0) * 1000)
     if not sources and answer:
         sources = sorted({str(c.get("source")) for c in chunks if c.get("source")})[:5]
     if not answer:
         # nothing to check: skip the JEV S13 call (saves ~1 s)
         tr.mark("docs_empty_answer")
         return Status.OK, "", sources
-    slim = [{"source": c.get("source"), "content": c.get("content")} for c in chunks]
     critic_context = [
         f"{c.get('source') or ''}\n{c.get('content') or ''}" for c in chunks
     ]
@@ -288,21 +284,34 @@ def answer_docs(
     logging.getLogger("aurix.docs").info("pre_critic answer=%s", answer[:500])
 
     try:
-        from jev_client import jev_critic_check
+        from aurix.jev import jev_critic_check
 
         _t1 = _time.perf_counter()
-        crit = jev_critic_check(question, answer, critic_context)
+        crit = jev_critic_check(
+            question,
+            answer,
+            critic_context,
+        )
         logging.getLogger("aurix.docs").info("critic verdict=%s", crit)
-        _verdict = "UNAVAILABLE" if isinstance(crit, dict) and crit.get("unavailable") else (
-            "NOT GROUNDED" if isinstance(crit, dict) and crit.get("block") else "GROUNDED")
-        tr.step("S13 Critic (JEV)", _verdict, "", (_time.perf_counter() - _t1) * 1000)
-        if isinstance(crit, dict) and crit.get("block") and not crit.get("unavailable"):
+        unavailable = not isinstance(crit, dict) or bool(crit.get("unavailable"))
+        grounded = isinstance(crit, dict) and bool(crit.get("ok"))
+        _verdict = "UNAVAILABLE" if unavailable else (
+            "GROUNDED" if grounded else "NOT GROUNDED"
+        )
+        retries = int(crit.get("retries") or 0) if isinstance(crit, dict) else 0
+        detail = (
+            "JEV busy (circuit open)"
+            if isinstance(crit, dict) and crit.get("failure") == "circuit_open"
+            else f"retry {retries} ({crit.get('retry_reason') or 'transient error'})"
+            if retries
+            else ""
+        )
+        if unavailable and not detail:
+            detail = "answer dropped (fail-closed)"
+        tr.step("S13 Critic (JEV)", _verdict, detail, (_time.perf_counter() - _t1) * 1000)
+        if unavailable or not grounded:
             tr.mark("docs_s13_fail")
             return Status.OK, "", sources
-        if isinstance(crit, dict) and crit.get("source") == "fallback":
-            if not _numbers_grounded(answer, slim):
-                tr.mark("docs_number_not_grounded")
-                return Status.OK, "", sources
     except Exception:  # noqa: BLE001
         tr.mark("docs_s13_unavailable")
         tr.step("S13 Critic (JEV)", "UNAVAILABLE", "answer dropped (fail-closed)")

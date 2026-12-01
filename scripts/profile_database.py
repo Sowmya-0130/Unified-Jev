@@ -30,10 +30,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 # ODBC before pandas (I-10)
-import metadata  # noqa: F401
-from metadata import fetch_dataframe_readonly, warm_odbc_connection
+import aurix.db as metadata  # noqa: F401
+from aurix.db import fetch_dataframe_readonly, warm_odbc_connection
 
-from API_unified import (
+from aurix.config import (
     AZURE_SEARCH_SERVICE_ENDPOINT,
     AZURE_SQL_DATABASE,
     AZURE_SQL_USERNAME,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from i05_asyncio_filter import suppress_connection_reset_context
+from ui.i05_asyncio_filter import suppress_connection_reset_context
 
 
 def test_suppresses_proactor_connection_lost():
@@ -22,7 +22,7 @@ def test_passes_unrelated_errors():
 def test_handler_forwards_other_exceptions():
     import asyncio
 
-    from i05_asyncio_filter import attach_connection_reset_filter
+    from ui.i05_asyncio_filter import attach_connection_reset_filter
 
     loop = asyncio.new_event_loop()
     forwarded: list[dict] = []

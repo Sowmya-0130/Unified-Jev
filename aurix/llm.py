@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Any, Callable
 
@@ -28,7 +29,7 @@ def _client():
     if _CLIENT is not None:
         return _CLIENT
     from openai import AzureOpenAI
-    from API_unified import (
+    from aurix.config import (
         AZURE_OPENAI_API_BASE,
         AZURE_OPENAI_API_KEY,
         AZURE_OPENAI_API_VERSION,
@@ -43,9 +44,83 @@ def _client():
 
 
 def _deployment() -> str:
-    from API_unified import GPT4_LLM_MODEL_DEPLOYMENT_NAME, FAST_LLM_DEPLOYMENT_NAME
+    from aurix.config import GPT4_LLM_MODEL_DEPLOYMENT_NAME, FAST_LLM_DEPLOYMENT_NAME
 
     return (GPT4_LLM_MODEL_DEPLOYMENT_NAME or FAST_LLM_DEPLOYMENT_NAME or "").strip()
+
+
+def _http_status(value: Any) -> int | None:
+    response = getattr(value, "response", None) or getattr(value, "_response", None)
+    status = getattr(response, "status_code", None) or getattr(value, "status_code", None)
+    try:
+        return int(status) if status is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _retry_after(value: Any) -> str | None:
+    response = getattr(value, "response", None) or getattr(value, "_response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    return headers.get("Retry-After") or headers.get("retry-after")
+
+
+def llm_timeline_detail(agent: str) -> str:
+    calls = get_trace().llm_log
+    call = next((row for row in reversed(calls) if row.get("agent") == agent), None)
+    if not call:
+        return ""
+    prompt = call.get("prompt_tokens")
+    completion = call.get("completion_tokens")
+    tokens = (
+        f"tokens {prompt}+{completion}"
+        if prompt is not None or completion is not None
+        else "tokens unavailable"
+    )
+    detail = [tokens, f"retries {int(call.get('retries') or 0)}"]
+    status = call.get("last_http_status")
+    if status is not None:
+        detail[-1] += f" ({status})"
+    deployment = str(call.get("model_deployment") or "").strip()
+    if deployment:
+        detail.append(f"model {deployment}")
+    return " ".join(detail)
+
+
+def estimate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
+    from aurix.config import AZURE_LLM_PRICE_PER_1K
+
+    prices = list(AZURE_LLM_PRICE_PER_1K or [0.0, 0.0])
+    pin = float(prices[0]) if prices else 0.0
+    pout = float(prices[1]) if len(prices) > 1 else 0.0
+    return (max(0, int(prompt_tokens)) / 1000.0) * pin + (
+        max(0, int(completion_tokens)) / 1000.0
+    ) * pout
+
+
+def usage_summary_from_latency(latency: dict[str, Any] | None) -> dict[str, Any]:
+    tokens = (latency or {}).get("llm_tokens") or {}
+    prompt = int(tokens.get("prompt_tokens") or 0)
+    completion = int(tokens.get("completion_tokens") or 0)
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "reasoning_tokens": int(tokens.get("reasoning_tokens") or 0),
+        "llm_api_calls": int(tokens.get("llm_api_calls") or 0),
+        "est_cost_usd": round(estimate_cost_usd(prompt, completion), 6),
+    }
+
+
+def attach_usage_to_response(
+    response: dict[str, Any], trace: dict[str, Any] | None
+) -> dict[str, Any]:
+    latency = (trace or {}).get("latency") if isinstance(trace, dict) else None
+    summary = usage_summary_from_latency(latency if isinstance(latency, dict) else None)
+    response["llm_usage"] = summary
+    if isinstance(latency, dict):
+        latency["est_cost_usd"] = summary["est_cost_usd"]
+    return response
 
 
 def _strip_fence(text: str) -> str:
@@ -68,11 +143,19 @@ def chat_json(
     """Structured JSON chat. Counts every Azure request on the active Trace."""
     tr = get_trace()
     if _override is not None:
-        tr.record_llm(agent, mock=True)
+        tr.record_llm(
+            agent,
+            mock=True,
+            prompt_tokens=0,
+            completion_tokens=0,
+            retries=0,
+            last_http_status=None,
+            model_deployment="mock",
+        )
         out = _override(system=system, user=user, agent=agent)
         return out if isinstance(out, dict) else {}
 
-    from API_unified import AZURE_LLM_TEMPERATURE
+    from aurix.config import AZURE_LLM_TEMPERATURE
 
     client = _client()
     dep = _deployment()
@@ -89,6 +172,8 @@ def chat_json(
         "response_format": {"type": "json_object"},
     }
     resp = None
+    retries = 0
+    last_http_status = None
     efforts = []
     if reasoning_effort:
         efforts.append(reasoning_effort)
@@ -108,21 +193,60 @@ def chat_json(
                 )
             break
         except TypeError:
+            retries += 1
+            logging.getLogger("aurix.llm").warning(
+                "%s retry %s Retry-After=%s",
+                agent,
+                retries,
+                "unavailable",
+            )
             continue
-        except Exception:
+        except Exception as exc:
+            retries += 1
+            last_http_status = _http_status(exc)
+            logging.getLogger("aurix.llm").warning(
+                "%s retry %s Retry-After=%s",
+                agent,
+                retries,
+                _retry_after(exc) or "unavailable",
+            )
             continue
     if resp is None:
         try:
             resp = client.chat.completions.create(**kwargs, max_tokens=int(max_tokens))
-        except Exception:
-            resp = client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            retries += 1
+            last_http_status = _http_status(exc)
+            logging.getLogger("aurix.llm").warning(
+                "%s retry %s Retry-After=%s",
+                agent,
+                retries,
+                _retry_after(exc) or "unavailable",
+            )
+            try:
+                resp = client.chat.completions.create(**kwargs)
+            except Exception as final_exc:
+                last_http_status = _http_status(final_exc) or last_http_status
+                tr.record_llm(
+                    agent,
+                    prompt_tokens=None,
+                    completion_tokens=None,
+                    retries=retries,
+                    last_http_status=last_http_status,
+                    model_deployment=dep,
+                )
+                raise
 
     usage = getattr(resp, "usage", None)
+    response_status = _http_status(resp)
     tr.record_llm(
         agent,
         response_id=getattr(resp, "id", None),
         prompt_tokens=getattr(usage, "prompt_tokens", None) if usage else None,
         completion_tokens=getattr(usage, "completion_tokens", None) if usage else None,
+        retries=retries,
+        last_http_status=response_status if response_status is not None else 200,
+        model_deployment=dep,
     )
     content = ""
     if resp.choices:

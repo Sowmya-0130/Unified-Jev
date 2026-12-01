@@ -69,4 +69,4 @@ Per-request: `request_context.RequestContext` (transcript only for that request)
 - `tests/test_flow_conformance.py`, harness in `eval/sql_acceptance.py` / `safety_acceptance.py`
 - Suites: SQL 33+33 shuffled, Both 9, semantic + user-style, safety 103/123
 
-Config: `API_unified.py` + `.env`. Traces: `jev_trace` (`TRACE_PERSIST`, `TRACE_PERSIST_DIR`).
+Configuration and `.env` loading: `aurix/config.py`. Read-only database and Azure Search access: `aurix/db.py`. JEV S1/S4/S13: `aurix/jev.py`. Request timeline: `aurix/trace.py`.

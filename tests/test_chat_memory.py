@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from chat_memory import format_chat_history_block, trim_chat_history
+from ui.chat_memory import format_chat_history_block, trim_chat_history
 
 
 def test_trim_keeps_last_three_pairs():

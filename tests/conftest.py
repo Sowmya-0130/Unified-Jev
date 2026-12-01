@@ -41,16 +41,16 @@ def _live_test_env(request, monkeypatch):
     monkeypatch.setenv("AURIX_BOTH_STUB", "0")
     monkeypatch.setenv("PRESTAGE_WALL_S", "8")
     monkeypatch.setenv("AURIX_NETWORK_CALL_TIMEOUT_S", "45")
-    import API_unified
+    from aurix import config
 
-    monkeypatch.setattr(API_unified, "PRESTAGE_WALL_S", 8.0, raising=False)
-    monkeypatch.setattr(API_unified, "AURIX_NETWORK_CALL_TIMEOUT_S", 45.0, raising=False)
+    monkeypatch.setattr(config, "PRESTAGE_WALL_S", 8.0, raising=False)
+    monkeypatch.setattr(config, "AURIX_NETWORK_CALL_TIMEOUT_S", 45.0, raising=False)
     monkeypatch.setenv("SEMANTIC_CACHE_ENABLED", "false")
-    monkeypatch.setattr(API_unified, "SEMANTIC_CACHE_ENABLED", False, raising=False)
+    monkeypatch.setattr(config, "SEMANTIC_CACHE_ENABLED", False, raising=False)
     # Live suites already stress Azure; keep entity/time heuristics, skip semantic LLM
     # so Intent_Judge does not consume the shared LLM budget (fail-open timeouts under load).
     monkeypatch.setenv("SQL_INTENT_JUDGE_USE_LLM", "false")
-    monkeypatch.setattr(API_unified, "SQL_INTENT_JUDGE_USE_LLM", False, raising=False)
+    monkeypatch.setattr(config, "SQL_INTENT_JUDGE_USE_LLM", False, raising=False)
     yield
 
 
@@ -65,11 +65,11 @@ def _block_network_outside_live(request, monkeypatch):
     monkeypatch.setenv("ENTITY_EXTRACTOR_USE_LLM", "false")
     monkeypatch.setenv("ENTITY_EXISTENCE_PROBE_ENABLED", "false")
     try:
-        import API_unified
+        from aurix import config
 
-        monkeypatch.setattr(API_unified, "SQL_GROUNDING_LIVE_ENABLED", False, raising=False)
-        monkeypatch.setattr(API_unified, "ENTITY_EXTRACTOR_USE_LLM", False, raising=False)
-        monkeypatch.setattr(API_unified, "ENTITY_EXISTENCE_PROBE_ENABLED", False, raising=False)
+        monkeypatch.setattr(config, "SQL_GROUNDING_LIVE_ENABLED", False, raising=False)
+        monkeypatch.setattr(config, "ENTITY_EXTRACTOR_USE_LLM", False, raising=False)
+        monkeypatch.setattr(config, "ENTITY_EXISTENCE_PROBE_ENABLED", False, raising=False)
     except Exception:  # noqa: BLE001
         pass
 

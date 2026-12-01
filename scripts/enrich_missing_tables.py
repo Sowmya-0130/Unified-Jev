@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-import metadata  # noqa: F401
-from metadata import warm_odbc_connection
+import aurix.db as metadata  # noqa: F401
+from aurix.db import warm_odbc_connection
 import profile_database as pdb
 from enrich_from_datasets import (
     meaning_for_table,

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 def test_production_timeout_defaults():
     """Interactive defaults: fail-fast connect/query; probes + prestage capped (Cycle 92)."""
-    import API_unified as api
+    from aurix import config as api
 
     # Cycle 92 product fail-fast ceilings (raise via .env for heavy acceptance only).
     assert float(api.PRESTAGE_WALL_S) <= 4.0

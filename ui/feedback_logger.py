@@ -12,7 +12,7 @@ _LOCK = threading.Lock()
 
 def _feedback_path() -> Path:
     try:
-        from API_unified import LLM_RESPONSE_CACHE_DIR
+        from aurix.config import LLM_RESPONSE_CACHE_DIR
 
         root = Path(LLM_RESPONSE_CACHE_DIR or ".cache")
     except Exception:  # noqa: BLE001

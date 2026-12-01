@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -177,13 +178,23 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
 
     def _gen_step(label: str, g: dict[str, Any], t0: float) -> None:
         ms = (time.perf_counter() - t0) * 1000
+        from aurix.llm import llm_timeline_detail
+
+        agent = "Sql_Generator_repair" if "repair" in label else "Sql_Generator"
+        usage = llm_timeline_detail(agent)
         if g.get("cannot_answer_from_tables"):
-            tr.step(label, "NO TABLE ANSWER", "tables cannot answer -> documents", ms)
+            detail = "tables cannot answer -> documents"
+            if usage:
+                detail += f" | {usage}"
+            tr.step(label, "NO TABLE ANSWER", detail, ms)
             return
         v = g.get("_validate") or {}
         verdict = "SQL ok" if v.get("ok", True) and g.get("sql") else "SQL invalid"
         why = "" if verdict == "SQL ok" else f"{v.get('message') or 'empty sql'} | "
-        tr.step(label, verdict, f"[{dataset_id}] " + why + str(g.get("sql") or ""), ms)
+        detail = f"[{dataset_id}] {why}"
+        if usage:
+            detail += f"{usage} | "
+        tr.step(label, verdict, detail + str(g.get("sql") or ""), ms)
 
     t0 = time.perf_counter()
     gen = generate_sql(
@@ -260,7 +271,15 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
     t0 = time.perf_counter()
     try:
         rows = execute_readonly(sql, timeout_s=settings.sql_timeout_s)
-        tr.step("Sql_tool (DB read-only)", f"{len(rows)} row(s)", "", (time.perf_counter() - t0) * 1000)
+        timing = next(
+            (event for event in reversed(tr.events) if event.get("name") == "db_timing"),
+            {},
+        )
+        detail = (
+            f"connect {float(timing.get('connect_ms') or 0) / 1000:.2f}s "
+            f"query {float(timing.get('query_ms') or 0) / 1000:.2f}s"
+        )
+        tr.step("Sql_tool (DB read-only)", f"{len(rows)} row(s)", detail, (time.perf_counter() - t0) * 1000)
     except Exception as exc:  # noqa: BLE001
         tr.step("Sql_tool (DB read-only)", "SQL ERROR", str(exc)[:160], (time.perf_counter() - t0) * 1000)
         msg = str(exc).lower()
@@ -295,7 +314,15 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
         t0 = time.perf_counter()
         try:
             rows = execute_readonly(sql2, timeout_s=settings.sql_timeout_s)
-            tr.step("Sql_tool retry", f"{len(rows)} row(s)", "", (time.perf_counter() - t0) * 1000)
+            timing = next(
+                (event for event in reversed(tr.events) if event.get("name") == "db_timing"),
+                {},
+            )
+            detail = (
+                f"connect {float(timing.get('connect_ms') or 0) / 1000:.2f}s "
+                f"query {float(timing.get('query_ms') or 0) / 1000:.2f}s"
+            )
+            tr.step("Sql_tool retry", f"{len(rows)} row(s)", detail, (time.perf_counter() - t0) * 1000)
             sql = sql2
         except Exception as exc2:  # noqa: BLE001
             msg2 = str(exc2).lower()
@@ -395,10 +422,16 @@ def _finish_timeline(question: str, resp: dict[str, Any]) -> dict[str, Any]:
     tr = get_trace()
     status = str(resp.get("status") or "")
     answer = str(resp.get("answer") or resp.get("clarifying_question") or "")
+    is_table = bool(re.search(r"(?m)^\s*\|.+\|\s*$", answer))
+    detail = (
+        f"table: {int(resp.get('row_count') or 0)} rows"
+        if is_table
+        else f"{answer[:140]} | total {tr.latency_ms / 1000:.2f}s llm={tr.llm_calls} db={tr.db_calls}"
+    )
     tr.step(
         "Answer",
         status,
-        f"{answer[:140]} | total {tr.latency_ms / 1000:.2f}s llm={tr.llm_calls} db={tr.db_calls}",
+        detail,
     )
     resp["steps"] = list(tr.steps)
     if os.environ.get("AURIX_TRACE_PRINT", "1").strip().lower() not in {"0", "false", "no", "off"}:
@@ -461,6 +494,22 @@ def _run_pipeline_inner(
         if not _route_seen:
             _route_seen.append(route_val)
             tr_ = get_trace()
+            retry_event = next(
+                (
+                    event
+                    for event in reversed(tr_.events)
+                    if event.get("name") == "jev_route_retry"
+                ),
+                None,
+            )
+            circuit_open = any(
+                event.get("name") == "jev_route_circuit_open"
+                for event in tr_.events
+            )
+            if circuit_open:
+                why = "JEV busy (circuit open)"
+            elif retry_event:
+                why = f"retry {retry_event.get('retries')} ({retry_event.get('reason')})"
             tr_.step("S4 Route (JEV)", route_val, why, tr_.stages_ms.get("S4"))
         return route_val
 
@@ -474,7 +523,12 @@ def _run_pipeline_inner(
             "" if blocked is None else str(reason or ""), tr.stages_ms.get("S1"))
 
     if blocked is not None:
-        return _response(blocked, user_safe_error("refused"))
+        message = (
+            "The safety service is busy. Please try again in a minute."
+            if reason == "JEV busy (circuit open)"
+            else user_safe_error("refused")
+        )
+        return _response(blocked, message)
 
     ck = _cache_key(question, dataset_pick, settings.data_version)
     if ck in _CACHE and not session.get("bypass_cache"):

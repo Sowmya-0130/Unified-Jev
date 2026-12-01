@@ -38,7 +38,7 @@ def route_question(
     tr = get_trace()
 
     def _once() -> dict:
-        from jev_client import jev_routing_decision
+        from aurix.jev import jev_routing_decision
 
         return jev_routing_decision(question, schema_summary)
 
@@ -58,6 +58,15 @@ def route_question(
         return "BOTH"
     choice = _map_choice(result.get("choice"))
     conf = float(result.get("confidence") or 0.0)
+    retries = int(result.get("retries") or 0)
+    if result.get("failure") == "circuit_open":
+        tr.mark("jev_route_circuit_open")
+    if retries:
+        tr.mark(
+            "jev_route_retry",
+            retries=retries,
+            reason=result.get("retry_reason") or "transient error",
+        )
     if choice is None or conf < low_confidence:
         tr.mark("route_low_conf_both", choice=result.get("choice"), conf=conf)
         return "BOTH"

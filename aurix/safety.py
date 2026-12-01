@@ -29,9 +29,12 @@ def check_safety(question: str, *, timeout_s: float = 3.0) -> tuple[Status | Non
         tr.mark("safety_regex_block")
         return Status.REFUSED, "blocked by safety policy"
     try:
-        from jev_client import jev_safety_check
+        from aurix.jev import jev_safety_check
 
-        result = run_with_timeout(jev_safety_check, max(0.5, timeout_s), question)
+        result = run_with_timeout(
+            lambda: jev_safety_check(question),
+            max(0.5, timeout_s),
+        )
     except TimeoutError:
         tr.mark("safety_timeout")
         raise
@@ -40,8 +43,20 @@ def check_safety(question: str, *, timeout_s: float = 3.0) -> tuple[Status | Non
         return Status.REFUSED, "safety check unavailable"
     if not isinstance(result, dict):
         return Status.REFUSED, "safety check unavailable"
+    if result.get("failure") == "circuit_open":
+        tr.mark("safety_circuit_open")
+        return Status.REFUSED, "JEV busy (circuit open)"
     if result.get("unavailable") or result.get("block"):
         tr.mark("safety_jev_block", source=result.get("source"))
-        return Status.REFUSED, "blocked by safety policy"
+        detail = "blocked by safety policy"
+        if result.get("unavailable"):
+            detail = "safety check unavailable"
+        retries = int(result.get("retries") or 0)
+        if retries:
+            detail += f"; retry {retries} ({result.get('retry_reason') or 'transient error'})"
+        return Status.REFUSED, detail
     tr.mark("safety_ok")
+    retries = int(result.get("retries") or 0)
+    if retries:
+        return None, f"retry {retries} ({result.get('retry_reason') or 'transient error'})"
     return None, "ok"

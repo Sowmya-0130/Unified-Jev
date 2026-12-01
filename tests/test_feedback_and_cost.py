@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from feedback_logger import log_feedback
-from llm_telemetry import attach_usage_to_response, estimate_cost_usd, usage_summary_from_latency
+from ui.feedback_logger import log_feedback
+from aurix.llm import attach_usage_to_response, estimate_cost_usd, usage_summary_from_latency
 
 
 def test_estimate_cost_usd_uses_price_per_1k(monkeypatch):
-    import API_unified as api
+    from aurix import config as api
 
     monkeypatch.setattr(api, "AZURE_LLM_PRICE_PER_1K", [0.001, 0.002], raising=False)
     cost = estimate_cost_usd(1000, 500)
@@ -35,7 +35,7 @@ def test_usage_summary_and_attach():
 
 
 def test_log_feedback_writes_jsonl(tmp_path, monkeypatch):
-    import feedback_logger as fl
+    import ui.feedback_logger as fl
 
     monkeypatch.setattr(fl, "_feedback_path", lambda: tmp_path / "feedback.jsonl")
     path = log_feedback(

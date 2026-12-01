@@ -120,7 +120,7 @@ def test_fail_closed_safety_when_jev_unavailable(monkeypatch):
     def boom(_q):
         return {"unavailable": True, "block": True, "source": "jev_unavailable"}
 
-    monkeypatch.setattr("jev_client.jev_safety_check", boom)
+    monkeypatch.setattr("aurix.jev.jev_safety_check", boom)
     status, _ = check_safety("hello world", timeout_s=1.0)
     # regex does not block; JEV unavailable → fail-closed REFUSED
     assert status == Status.REFUSED
@@ -173,7 +173,7 @@ def test_rollback_on_db_path(monkeypatch):
 
     import aurix.db as db
 
-    monkeypatch.setattr("metadata._pyodbc_connect", lambda **kw: FakeConn())
+    monkeypatch.setattr("aurix.db._pyodbc_connect", lambda **kw: FakeConn())
     rows = db.execute_readonly("SELECT 1 AS n")
     assert rows == [{"n": 1}]
     assert calls["rollback"] == 1

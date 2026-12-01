@@ -54,7 +54,7 @@ def _client():
     global _CLIENT
     if _CLIENT is None:
         from openai import AzureOpenAI
-        from API_unified import AZURE_OPENAI_API_BASE, AZURE_OPENAI_API_KEY, AZURE_OPENAI_API_VERSION
+        from aurix.config import AZURE_OPENAI_API_BASE, AZURE_OPENAI_API_KEY, AZURE_OPENAI_API_VERSION
 
         _CLIENT = AzureOpenAI(
             api_key=AZURE_OPENAI_API_KEY,
@@ -67,7 +67,7 @@ def _client():
 
 def embed_many(texts: list[str], batch: int = 64) -> list[list[float]]:
     global _API_CALLS
-    from API_unified import Embedding_Model
+    from aurix.config import Embedding_Model
 
     with _LOCK:
         _load()
