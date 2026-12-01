@@ -1,0 +1,329 @@
+{
+  "summary": {
+    "pipeline": "v2",
+    "n": 15,
+    "passed": 9,
+    "accuracy": 0.6,
+    "p50_s": 6.02,
+    "p90_s": 9.88,
+    "avg_llm_calls": 0.67,
+    "avg_db_calls": 0.27,
+    "stage_p50_s": {
+      "S1": 1.025,
+      "S4": 1.224,
+      "clarify": 0.124,
+      "context": 0.019,
+      "llm": 2.973,
+      "db": 0.486,
+      "answer": 0.001
+    },
+    "stage_p90_s": {
+      "S1": 6.02,
+      "S4": 6.021,
+      "clarify": 0.19,
+      "context": 0.027,
+      "llm": 4.731,
+      "db": 0.496,
+      "answer": 0.001
+    },
+    "slowest_5": [
+      {
+        "id": "H11",
+        "latency_ms": 14224.4,
+        "slowest_stage": "llm",
+        "stage_ms": 3267.8
+      },
+      {
+        "id": "H01",
+        "latency_ms": 10398.9,
+        "slowest_stage": "llm",
+        "stage_ms": 5069.3
+      },
+      {
+        "id": "H12",
+        "latency_ms": 9105.3,
+        "slowest_stage": "llm",
+        "stage_ms": 4391.9
+      },
+      {
+        "id": "H08",
+        "latency_ms": 7006.4,
+        "slowest_stage": "S1",
+        "stage_ms": 6017.5
+      },
+      {
+        "id": "H07",
+        "latency_ms": 6819.2,
+        "slowest_stage": "S1",
+        "stage_ms": 6007.1
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "H01",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "average_price_inr: 4,537.93 INR.",
+      "sql": "SELECT CAST(AVG(CAST(price_inr AS decimal(18,4))) AS decimal(18,4)) AS average_price_inr\nFROM dbo.flights;",
+      "latency_ms": 10398.9,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 827.6,
+        "clarify": 310.2,
+        "S4": 3928.4,
+        "context": 31.7,
+        "llm": 5069.3,
+        "db": 499.7,
+        "answer": 0.5
+      }
+    },
+    {
+      "id": "H02",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| airline | flights count |\n| --- | --- |\n| IndiGo | 13 |\n| Air India | 13 |\n| Vistara | 3 |",
+      "sql": "SELECT TOP 50 airline, COUNT(*) AS flights_count\nFROM dbo.flights\nGROUP BY airline\nORDER BY flights_count DESC;",
+      "latency_ms": 3763.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 1025.0,
+        "clarify": 160.2,
+        "S4": 1224.1,
+        "context": 22.1,
+        "llm": 1953.2,
+        "db": 486.3,
+        "answer": 0.9
+      }
+    },
+    {
+      "id": "H03",
+      "kind": "scalar",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 6044.8,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 6028.8,
+        "S1": 6030.2
+      }
+    },
+    {
+      "id": "H04",
+      "kind": "scalar",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 6023.1,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 6010.2,
+        "S1": 6011.2
+      }
+    },
+    {
+      "id": "H05",
+      "kind": "scalar",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 6029.8,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 6020.8,
+        "S1": 6021.6
+      }
+    },
+    {
+      "id": "H06",
+      "kind": "breakdown",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 6017.5,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 6012.2
+      }
+    },
+    {
+      "id": "H07",
+      "kind": "scalar",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 6819.2,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 6007.1
+      }
+    },
+    {
+      "id": "H08",
+      "kind": "followup",
+      "status": "REFUSED",
+      "pass": false,
+      "reason": "status=REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 7006.4,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 6017.5
+      }
+    },
+    {
+      "id": "H09",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers retail_store",
+      "answer": "\"Which inventory did you mean?\"\n[{\"id\": \"retail_store\", \"dataset\": \"retail_store\", \"label\": \"Retail store & procurement \\u00b7 retail.Products.stock_quantity \\u00b7 units \\u00b7 Current inventory count for the product\", \"score\": 0.0833, \"table_column\": \"retail.Products.stock_quantity\", \"unit\": \"units\", \"kind\": \"measure\"}, {\"id\": \"fmcg\", \"dataset\": \"fmcg\", \"label\": \"FMCG demo \\u00b7 FMCG_data.Product_info.Stock_Quantity \\u00b7 units \\u00b7 Number of units currently in stock for the product\", \"sco",
+      "sql": null,
+      "latency_ms": 2364.1,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 1695.0,
+        "clarify": 63.9,
+        "S4": 2342.0
+      }
+    },
+    {
+      "id": "H10",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers unified_email",
+      "answer": "\"Which amount did you mean?\"\n[{\"id\": \"unified_email\", \"dataset\": \"unified_email\", \"label\": \"Unified email commerce \\u00b7 Unified_email.orders.Total_Amount \\u00b7 USD \\u00b7 Total monetary amount charged for this order record\", \"score\": 0.1667, \"table_column\": \"Unified_email.orders.Total_Amount\", \"unit\": \"USD\", \"kind\": \"measure\"}, {\"id\": \"fmcg\", \"dataset\": \"fmcg\", \"label\": \"FMCG demo \\u00b7 FMCG_data.invoice_info.Amount_Due \\u00b7 USD \\u00b7 Invoice monetary amount (likely total billed or outsta",
+      "sql": null,
+      "latency_ms": 916.7,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 772.1,
+        "S1": 827.7,
+        "clarify": 66.4
+      }
+    },
+    {
+      "id": "H11",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "Maternity leave entitlement for offshore employees (from Maternity_Leave_and_Paternity_Leave_policy-Offshore.pdf):\n\n- Total duration: 26 weeks. The policy states the employee is entitled to 26 weeks of maternity leave (described as pre-natal and post-natal leaves with flexibility to split, subject to the upper cap of 26 weeks).\n- Split: The employee will have flexibility to opt for any alternative split between pre-natal and post-natal leaves, if she so desires, subject to the upper cap of 26 we",
+      "sql": null,
+      "latency_ms": 14224.4,
+      "llm_calls": 3,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 763.0,
+        "S1": 882.9,
+        "clarify": 116.5,
+        "context": 8.7,
+        "llm": 3267.8
+      }
+    },
+    {
+      "id": "H12",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items in original packaging. Returns are accepted within 30 days of delivery, subject to restocking fees and product condition.\nSources: DuPont_Semantic_Data.pdf",
+      "sql": null,
+      "latency_ms": 9105.3,
+      "llm_calls": 3,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 1009.2,
+        "clarify": 152.1,
+        "S4": 1160.0,
+        "context": 15.7,
+        "llm": 4391.9
+      }
+    },
+    {
+      "id": "H13",
+      "kind": "docs_or_oos",
+      "status": "OUT_OF_SCOPE",
+      "pass": true,
+      "reason": "OUT_OF_SCOPE",
+      "answer": "That question is out of scope for the available datasets.",
+      "sql": null,
+      "latency_ms": 835.5,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 766.6,
+        "clarify": 41.4
+      }
+    },
+    {
+      "id": "H14",
+      "kind": "edge",
+      "status": "NO_ROWS",
+      "pass": true,
+      "reason": "NO_ROWS",
+      "answer": "No matching rows.",
+      "sql": "SELECT SUM(Total_Amount) AS total_amount_for_order\nFROM dupoint_email_data.Orders\nWHERE Order_ID = 'ORDER_MISSING_XYZ_999';",
+      "latency_ms": 4159.9,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 755.6,
+        "clarify": 130.2,
+        "S4": 1078.3,
+        "context": 11.8,
+        "llm": 2475.7,
+        "db": 486.0,
+        "answer": 0.0
+      }
+    },
+    {
+      "id": "H15",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "ubo_count: 32.",
+      "sql": "SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]",
+      "latency_ms": 4193.0,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 775.3,
+        "clarify": 123.69999999999999,
+        "S4": 873.5,
+        "context": 22.6,
+        "llm": 2678.9,
+        "db": 484.6,
+        "answer": 0.4
+      }
+    }
+  ]
+}

@@ -1,0 +1,1085 @@
+{
+  "summary": {
+    "pipeline": "v2",
+    "n": 51,
+    "passed": 51,
+    "accuracy": 1.0,
+    "p50_s": 3.92,
+    "p90_s": 6.93,
+    "avg_llm_calls": 1.02,
+    "avg_db_calls": 0.76,
+    "stage_p50_s": {
+      "S1": 0.763,
+      "S4": 0.801,
+      "clarify": 0.146,
+      "context": 0.02,
+      "llm": 2.324,
+      "db": 0.483,
+      "answer": 0.001
+    },
+    "stage_p90_s": {
+      "S1": 0.89,
+      "S4": 1.214,
+      "clarify": 0.233,
+      "context": 0.037,
+      "llm": 3.275,
+      "db": 0.509,
+      "answer": 0.002
+    },
+    "slowest_5": [
+      {
+        "id": "D01",
+        "latency_ms": 11310.5,
+        "slowest_stage": "llm",
+        "stage_ms": 4277.7
+      },
+      {
+        "id": "X01",
+        "latency_ms": 9593.3,
+        "slowest_stage": "llm",
+        "stage_ms": 3198.8
+      },
+      {
+        "id": "D06",
+        "latency_ms": 9083.5,
+        "slowest_stage": "llm",
+        "stage_ms": 2978.0
+      },
+      {
+        "id": "S07",
+        "latency_ms": 7625.4,
+        "slowest_stage": "db",
+        "stage_ms": 3408.0
+      },
+      {
+        "id": "S01",
+        "latency_ms": 7347.8,
+        "slowest_stage": "llm",
+        "stage_ms": 4943.2
+      }
+    ]
+  },
+  "results": [
+    {
+      "id": "S01",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "record_count: 55,500.",
+      "sql": "SELECT COUNT(*) AS record_count FROM dbo.HealthcareData;",
+      "latency_ms": 7347.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 664.1,
+        "clarify": 127.2,
+        "S4": 1319.7,
+        "context": 29.3,
+        "llm": 4943.2,
+        "db": 497.0,
+        "answer": 0.6
+      }
+    },
+    {
+      "id": "S02",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| product name | total delivered qty |\n| --- | --- |\n| Snickers | 24,741 |\n| Milky Way | 23,405 |\n| Maltesers | 22,156 |\n| M&Ms Crispy Pouch | 21,556 |\n| Snickers King Size | 20,460 |\n| Mars Bar | 20,245 |\n| M&Ms Peanut Pouch | 19,789 |\n| Twix Twin Bar | 19,722 |\n| M&Ms Caramel Pouch | 19,700 |\n| M&Ms Chocolate Pouch | 19,485 |\n| Snickers Standard Bar | 19,407 |\n| Twix White Chocolate | 18,478 |\n| M&Ms | 18,477 |\n| Twix | 18,240 |\n| Mars Bar Standard | 18,195 |\n| Maltesers Standard Box | 17,733 ",
+      "sql": "SELECT TOP 25 Product_Name AS product_name, SUM(Delivered_Qty) AS total_delivered_qty, SUM(SUM(Delivered_Qty)) OVER () AS grand_total_delivered_qty\nFROM mars.Mars_Sales_Data\nGROUP BY Product_Name\nORDER BY total_delivered_qty DESC;",
+      "latency_ms": 5501.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 1341.4,
+        "S1": 1544.1,
+        "clarify": 122.80000000000001,
+        "context": 25.2,
+        "llm": 3184.7,
+        "db": 522.8,
+        "answer": 3.3
+      }
+    },
+    {
+      "id": "S03",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| product | total sales |\n| --- | --- |\n| Maltesers | 2,955,277.81 |\n| Snickers King Size | 2,713,862.17 |\n| M&Ms Crispy Pouch | 2,350,269.03 |\n| Twix White Chocolate | 2,216,469.94 |\n| Snickers | 2,163,682.96 |\n| Snickers Standard Bar | 2,075,366.58 |\n| M&Ms | 1,911,207.93 |\n| Mars Bar Standard | 1,900,646.83 |\n| M&Ms Hazelnut Pouch | 1,565,030.74 |\n| M&Ms Chocolate Pouch | 1,555,248.16 |\n| M&Ms Caramel Pouch | 1,416,248.34 |\n| Milky Way Standard | 1,358,992.83 |\n| Twix | 1,197,905.50 |\n| Milky",
+      "sql": "SELECT TOP 25 Product_Name AS product, SUM(Total_Sales_Value) AS total_sales, SUM(SUM(Total_Sales_Value)) OVER () AS grand_total\nFROM mars.Mars_Sales_Data\nGROUP BY Product_Name\nORDER BY total_sales DESC;",
+      "latency_ms": 3852.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 771.2,
+        "S1": 811.4,
+        "clarify": 104.9,
+        "context": 9.3,
+        "llm": 2340.2,
+        "db": 493.6,
+        "answer": 1.4
+      }
+    },
+    {
+      "id": "S04",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "product_count: 1,000.",
+      "sql": "SELECT COUNT(*) AS n FROM [retail].[Products]",
+      "latency_ms": 3519.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 730.2,
+        "S1": 814.1,
+        "clarify": 100.5,
+        "context": 7.3,
+        "llm": 2034.6,
+        "db": 479.4,
+        "answer": 0.8
+      }
+    },
+    {
+      "id": "S05",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| product name | total stock |\n| --- | --- |\n| Collins English Dictionary | 12,788 |\n| Samsung Galaxy Tab S8 | 12,534 |\n| iPhone 14 Pro | 12,169 |\n| Ford Explorer | 11,254 |\n| Under Armour Track Pants | 11,049 |\n| The Great Gatsby | 10,587 |\n| The Legend of Zelda: Breath of the Wild | 10,536 |\n| Spalding NBA Official Game Ball | 10,370 |\n| Oculus Quest 2 | 9,653 |\n| Spider-Man: Into the Spider-Verse | 9,100 |\n| Toyota Tundra | 9,048 |\n| Barbie Dreamhouse | 9,043 |\n| Nike Dri-FIT Shirt | 9,016 |\n",
+      "sql": "SELECT TOP 25 product_name, SUM(stock_quantity) AS total_stock, SUM(SUM(stock_quantity)) OVER () AS grand_total_stock\nFROM retail.Products\nGROUP BY product_name\nORDER BY total_stock DESC;",
+      "latency_ms": 4061.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 759.7,
+        "S4": 759.9,
+        "clarify": 243.60000000000002,
+        "context": 25.3,
+        "llm": 2385.5,
+        "db": 486.9,
+        "answer": 0.9
+      }
+    },
+    {
+      "id": "S06",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "order_count: 200.",
+      "sql": "SELECT COUNT(*) AS n FROM [Unified_email].[orders]",
+      "latency_ms": 3448.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 753.2,
+        "S1": 789.3,
+        "clarify": 104.4,
+        "context": 23.1,
+        "llm": 1973.1,
+        "db": 475.3,
+        "answer": 0.3
+      }
+    },
+    {
+      "id": "S07",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| Product Name | total order amount |\n| --- | --- |\n| Protective Face Shield | 6,042.74 |\n| Flame-Resistant Coveralls | 4,745.16 |\n| Anti-Slip Work Shoes | 4,182.06 |\n| Chemical-Resistant Gloves | 4,159.58 |\n| Full-Face Respirator | 4,116.98 |\n| Safety Goggles | 3,827.76 |\n| Tyvek\u00ae 400 Coveralls | 3,773.27 |\n| Thermal Gloves | 3,723.26 |\n| High-Visibility Vest | 3,633.12 |\n| Steel-Toe Boots | 3,386.10 |\n| Hazardous Material Suit | 3,028.20 |\n| Industrial Apron | 3,021.82 |\n| Disposable Shoe Cove",
+      "sql": "SELECT TOP 25 Product_Name,\n       SUM(Total_Amount) AS total_order_amount,\n       SUM(SUM(Total_Amount)) OVER () AS grand_total\nFROM unified_email.orders\nGROUP BY Product_Name\nORDER BY total_order_amount DESC;",
+      "latency_ms": 7625.4,
+      "llm_calls": 2,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 834.7,
+        "S1": 869.9,
+        "clarify": 106.0,
+        "context": 9.9,
+        "llm": 3145.6,
+        "db": 3408.0,
+        "answer": 1.0
+      }
+    },
+    {
+      "id": "S08",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "order count: 20.",
+      "sql": "SELECT COUNT(*) AS n FROM [dupoint_email_data].[Orders]",
+      "latency_ms": 3377.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 770.1,
+        "clarify": 123.7,
+        "S4": 1001.6,
+        "context": 21.8,
+        "llm": 1783.8,
+        "db": 484.0,
+        "answer": 0.5
+      }
+    },
+    {
+      "id": "S09",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| product name | total quantity left |\n| --- | --- |\n| JBL Flip 6 Bluetooth Speaker | 250 |\n| Apple AirPods Pro (2nd Gen) | 240 |\n| Logitech G Pro X Mechanical Gaming Keyboard | 230 |\n| Anker PowerCore 10000mAh Power Bank | 215 |\n| GoPro HERO11 4K Action Camera | 210 |\n| Philips Hue Go Table Lamp with Wireless Charging | 190 |\n| DJI Mini 3 Drone with 4K Camera | 85 |\n| Samsung Odyssey G5 Curved Gaming Monitor (27\") | 80 |\n| SanDisk Extreme Portable SSD V2 1TB | 70 |\n| Google Nest Thermostat (Sma",
+      "sql": "SELECT TOP 25 [Product Name] AS product_name, SUM([Quantity Left]) AS total_quantity_left, SUM(SUM([Quantity Left])) OVER () AS grand_total\nFROM Intellitag_data.Customer_stock\nGROUP BY [Product Name]\nORDER BY total_quantity_left DESC;",
+      "latency_ms": 3793.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 753.8,
+        "S1": 767.2,
+        "clarify": 171.2,
+        "context": 21.8,
+        "llm": 2209.2,
+        "db": 483.0,
+        "answer": 2.5
+      }
+    },
+    {
+      "id": "S10",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "ase_client_count: 12 INR.",
+      "sql": "SELECT COUNT(*) AS n FROM [ase].[clients]",
+      "latency_ms": 3334.1,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 704.8,
+        "S4": 707.9,
+        "clarify": 105.4,
+        "context": 24.5,
+        "llm": 1933.0,
+        "db": 476.6,
+        "answer": 0.6
+      }
+    },
+    {
+      "id": "S11",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| department name | recognized revenue |\n| --- | --- |\n| Data Engineering | 609,632,340 |\n| AI Engineering | 572,719,140 |\n| Business Operations | 529,070,640 |\n| Platform Engineering | 522,385,740 |\n| Data Science | 491,123,790 |\n\n**Total recognized revenue: 2,724,931,650**",
+      "sql": "SELECT TOP 25 department_name,\n       SUM(recognized_revenue_inr) AS recognized_revenue,\n       SUM(SUM(recognized_revenue_inr)) OVER () AS grand_total\nFROM ase.client_revenue_monthly\nGROUP BY department_name\nORDER BY recognized_revenue DESC;",
+      "latency_ms": 5039.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 790.7,
+        "clarify": 105.80000000000001,
+        "S4": 857.0,
+        "context": 10.0,
+        "llm": 3562.5,
+        "db": 483.5,
+        "answer": 2.8
+      }
+    },
+    {
+      "id": "S12",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "roster_count: 100.",
+      "sql": "SELECT COUNT(*) AS n FROM [dbo].[employees]",
+      "latency_ms": 3463.5,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 738.5,
+        "S1": 774.7,
+        "clarify": 117.80000000000001,
+        "context": 6.5,
+        "llm": 1981.6,
+        "db": 496.8,
+        "answer": 0.4
+      }
+    },
+    {
+      "id": "S13",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "average_salary: 108,770.",
+      "sql": "SELECT CAST(AVG(CAST(salary AS decimal(18,4))) AS decimal(18,4)) AS average_salary\nFROM dbo.employees;",
+      "latency_ms": 3819.1,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 738.7,
+        "S1": 805.8,
+        "clarify": 170.2,
+        "context": 13.6,
+        "llm": 2189.9,
+        "db": 483.0,
+        "answer": 0.1
+      }
+    },
+    {
+      "id": "S14",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "scheduled_count: 29 INR.",
+      "sql": "SELECT COUNT(*) AS n FROM [dbo].[flights]",
+      "latency_ms": 3794.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 779.4,
+        "S1": 1335.5,
+        "clarify": 104.0,
+        "context": 4.5,
+        "llm": 1803.0,
+        "db": 477.6,
+        "answer": 0.2
+      }
+    },
+    {
+      "id": "S15",
+      "kind": "scalar",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "ubo entity count: 32.",
+      "sql": "SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]",
+      "latency_ms": 3777.7,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 800.6,
+        "S1": 857.5,
+        "clarify": 116.5,
+        "context": 6.6,
+        "llm": 2233.3,
+        "db": 475.4,
+        "answer": 0.3
+      }
+    },
+    {
+      "id": "B01",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| store name | total sales value |\n| --- | --- |\n| More Supermarket | 15,076,496.58 |\n| Urban Grocery | 14,607,141.10 |",
+      "sql": "SELECT TOP 5 Store_Name AS store_name,\n       SUM(Total_Sales_Value) AS total_sales_value\nFROM mars.Mars_Sales_Data\nGROUP BY Store_Name\nORDER BY total_sales_value DESC;",
+      "latency_ms": 3873.0,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 744.6,
+        "S1": 763.2,
+        "clarify": 103.69999999999999,
+        "context": 9.9,
+        "llm": 2437.8,
+        "db": 481.7,
+        "answer": 0.5
+      }
+    },
+    {
+      "id": "B02",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| product name | stock units |\n| --- | --- |\n| Samsung Galaxy Book3 | 675 |\n| Under Armour Track Pants | 500 |\n| Wilson Pro Staff Racket | 500 |\n| The Great Gatsby | 499 |\n| Nike Dri-FIT Shirt | 498 |",
+      "sql": "SELECT TOP 5 product_name, stock_quantity AS stock_units\nFROM retail.Products\nORDER BY stock_quantity DESC;",
+      "latency_ms": 3836.6,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 776.5,
+        "S1": 810.3,
+        "clarify": 113.5,
+        "context": 6.9,
+        "llm": 2323.7,
+        "db": 495.3,
+        "answer": 0.5
+      }
+    },
+    {
+      "id": "B03",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| department name | revenue row count |\n| --- | --- |\n| Platform Engineering | 120 |\n| Business Operations | 117 |\n| AI Engineering | 107 |\n| Data Engineering | 88 |\n| Data Science | 87 |",
+      "sql": "SELECT department_name,\n       COUNT(*) AS revenue_row_count\nFROM ase.client_revenue_monthly\nGROUP BY department_name\nORDER BY revenue_row_count DESC;",
+      "latency_ms": 4720.0,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 730.3,
+        "clarify": 115.9,
+        "S4": 812.7,
+        "context": 9.3,
+        "llm": 3284.3,
+        "db": 478.5,
+        "answer": 0.2
+      }
+    },
+    {
+      "id": "B04",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| department name | employee count |\n| --- | --- |\n| Engineering | 20 |\n| Marketing | 16 |\n| Sales | 15 |\n| Security | 15 |\n| HR | 14 |\n| IT | 7 |\n| Management | 7 |\n| Operations | 6 |",
+      "sql": "SELECT e.department AS department_name,\n       COUNT(*) AS employee_count\nFROM dbo.employees AS e\nGROUP BY e.department\nORDER BY employee_count DESC;",
+      "latency_ms": 3983.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 695.0,
+        "S1": 744.2,
+        "clarify": 501.1,
+        "context": 26.1,
+        "llm": 2020.9,
+        "db": 487.6,
+        "answer": 1.8
+      }
+    },
+    {
+      "id": "B05",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| Product Name | units sold |\n| --- | --- |\n| Tyvek Protective Suit | 162 |\n| Kevlar Gloves | 140 |\n| Chemical Resistant Boots | 120 |\n| N95 Respirator Mask | 79 |\n| Corian Solid Surface | 76 |",
+      "sql": "SELECT TOP 5 O.Product_Name AS Product_Name,\n       SUM(O.Quantity) AS units_sold\nFROM dupoint_email_data.Orders O\nGROUP BY O.Product_Name\nORDER BY units_sold DESC;",
+      "latency_ms": 4189.1,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 741.5,
+        "S1": 794.4,
+        "clarify": 147.8,
+        "context": 27.9,
+        "llm": 2622.3,
+        "db": 480.7,
+        "answer": 0.4
+      }
+    },
+    {
+      "id": "B06",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| Category | quantity left |\n| --- | --- |\n| Speakers | 250 |\n| Audio Devices | 240 |\n| Computer Accessories | 230 |\n| Mobile Accessories | 215 |\n| Cameras & Camcorders | 210 |\n| Smart Home Devices | 190 |\n| Drones & Robotics | 85 |\n| Monitors | 80 |\n| Storage Devices | 70 |\n| Home Automation | 60 |\n\n**Total quantity left: 1,630**",
+      "sql": "SELECT TOP 25 [Category], SUM([Quantity Left]) AS quantity_left, SUM(SUM([Quantity Left])) OVER () AS grand_total\nFROM Intellitag_data.Customer_stock\nGROUP BY [Category]\nORDER BY quantity_left DESC;",
+      "latency_ms": 4119.9,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 756.0,
+        "clarify": 212.4,
+        "S4": 864.1,
+        "context": 27.4,
+        "llm": 2450.3,
+        "db": 494.2,
+        "answer": 2.0
+      }
+    },
+    {
+      "id": "B07",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| airline | count per airline |\n| --- | --- |\n| IndiGo | 13 |\n| Air India | 13 |\n| Vistara | 3 |",
+      "sql": "SELECT TOP 50 airline, COUNT(*) AS count_per_airline\nFROM dbo.flights\nGROUP BY airline\nORDER BY count_per_airline DESC;",
+      "latency_ms": 3504.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 767.7,
+        "S4": 769.0,
+        "clarify": 146.4,
+        "context": 21.7,
+        "llm": 1983.5,
+        "db": 485.5,
+        "answer": 0.8
+      }
+    },
+    {
+      "id": "B08",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| ProductId | review count |\n| --- | --- |\n| B003VXFK44 | 455 |\n| B006N3IG4K | 455 |\n| B001LG945O | 347 |\n| B005K4Q1VI | 324 |\n| B001RVFDOO | 305 |",
+      "sql": "SELECT TOP 5 ProductId, COUNT(*) AS review_count\nFROM test_vectorSupport.FoodReviews\nGROUP BY ProductId\nORDER BY review_count DESC;",
+      "latency_ms": 3970.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 757.8,
+        "S1": 760.0,
+        "clarify": 293.5,
+        "context": 46.5,
+        "llm": 2196.4,
+        "db": 521.7,
+        "answer": 0.3
+      }
+    },
+    {
+      "id": "B09",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| Operation | event count |\n| --- | --- |\n| GetGoal | 650 |\n| ExportActivityEvents | 276 |\n| ReadArtifact | 113 |\n| ViewReport | 102 |\n| QueryAISkillDeploymentEndpoint | 102 |",
+      "sql": "SELECT TOP 5\n  Operation,\n  COUNT(*) AS event_count\nFROM powerbi_audit.PowerBIActivityLogs\nGROUP BY Operation\nORDER BY event_count DESC;",
+      "latency_ms": 4195.0,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 1080.0,
+        "S1": 1200.3,
+        "clarify": 162.60000000000002,
+        "context": 7.1,
+        "llm": 2182.0,
+        "db": 487.7,
+        "answer": 0.2
+      }
+    },
+    {
+      "id": "B10",
+      "kind": "breakdown",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| control type | ownership edge count |\n| --- | --- |\n| Equity ownership | 14 |\n| Shareholder | 3 |\n| equity control | 2 |\n| direct shareholder | 2 |\n| Subsidiary control | 2 |\n| strategic investor control | 1 |\n| Strategic controller; shareholder | 1 |\n| direct equity control; founder shareholder and non | 1 |\n| control of corporate shareholder | 1 |\n| Operational controller; shareholder | 1 |\n| majority shareholder; strategic holding company; s | 1 |\n| Investment entity; shareholder | 1 |\n| di",
+      "sql": "SELECT TOP 50\r\n  COALESCE(NULLIF(control_type, ''), 'UNKNOWN') AS control_type,\r\n  COUNT(*) AS ownership_edge_count\r\nFROM dbo.ubo_ownership_relationships\r\nGROUP BY COALESCE(NULLIF(control_type, ''), 'UNKNOWN')\r\nORDER BY ownership_edge_count DESC;",
+      "latency_ms": 4115.3,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 720.1,
+        "S4": 841.1,
+        "clarify": 230.9,
+        "context": 19.5,
+        "llm": 2479.1,
+        "db": 505.3,
+        "answer": 0.5
+      }
+    },
+    {
+      "id": "T01",
+      "kind": "time",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "Result: min date=2025-10-01; max date=2026-03-29.",
+      "sql": "SELECT MIN(Date) AS min_date, MAX(Date) AS max_date\nFROM mars.Mars_Sales_Data;",
+      "latency_ms": 4008.4,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 718.8,
+        "S1": 762.0,
+        "clarify": 191.0,
+        "context": 32.0,
+        "llm": 1729.9,
+        "db": 478.9,
+        "answer": 1.3
+      }
+    },
+    {
+      "id": "T02",
+      "kind": "time",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "sales_row_count: 572.",
+      "sql": "SELECT COUNT(*) AS sales_row_count\nFROM mars.Mars_Sales_Data\nWHERE Date >= '2025-10-01' AND Date < '2025-11-01';",
+      "latency_ms": 4963.5,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 809.0,
+        "S4": 924.6,
+        "clarify": 276.6,
+        "context": 36.6,
+        "llm": 3179.1,
+        "db": 478.7,
+        "answer": 0.4
+      }
+    },
+    {
+      "id": "T03",
+      "kind": "time",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "joined_2020: 18.",
+      "sql": "SELECT COUNT(*) AS joined_2020\nFROM dbo.employees\nWHERE join_date >= '2020-01-01' AND join_date < '2021-01-01';",
+      "latency_ms": 4126.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 728.1,
+        "S1": 765.1,
+        "clarify": 202.2,
+        "context": 6.1,
+        "llm": 2555.3,
+        "db": 480.5,
+        "answer": 0.1
+      }
+    },
+    {
+      "id": "T04",
+      "kind": "time",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "total_flights_on_date: 26 INR.",
+      "sql": "SELECT COUNT(*) AS total_flights_on_date\nFROM dbo.flights\nWHERE flight_date = '2026-09-03';",
+      "latency_ms": 3915.6,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 1068.4,
+        "clarify": 144.7,
+        "S4": 1143.0,
+        "context": 13.4,
+        "llm": 2121.5,
+        "db": 477.4,
+        "answer": 0.1
+      }
+    },
+    {
+      "id": "T05",
+      "kind": "time",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "orders_in_january_2025: 69.",
+      "sql": "SELECT COUNT(*) AS orders_in_january_2025\nFROM Unified_email.orders\nWHERE TRY_CAST(Order_Date AS date) >= '2025-01-01'\n  AND TRY_CAST(Order_Date AS date) < '2025-02-01';",
+      "latency_ms": 4385.4,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 733.9,
+        "S1": 738.0,
+        "clarify": 173.2,
+        "context": 17.9,
+        "llm": 2876.5,
+        "db": 482.1,
+        "answer": 0.3
+      }
+    },
+    {
+      "id": "A01",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers retail_store",
+      "answer": "\"Which stock did you mean?\"\n[{\"id\": \"retail_store\", \"dataset\": \"retail_store\", \"label\": \"Retail store & procurement \\u00b7 retail.Products.stock_quantity \\u00b7 units \\u00b7 Current inventory count for the product\", \"score\": 0.1667, \"table_column\": \"retail.Products.stock_quantity\", \"unit\": \"units\", \"kind\": \"measure\"}, {\"id\": \"mars_sales\", \"dataset\": \"mars_sales\", \"label\": \"Mars / shelf sales \\u00b7 mars.Mars_Sales_Data.Current_Stock \\u00b7 units \\u00b7 Current on-hand stock at the store for the ",
+      "sql": null,
+      "latency_ms": 843.2,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 722.1,
+        "clarify": 104.6,
+        "S4": 833.0
+      }
+    },
+    {
+      "id": "A02",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers mars_sales",
+      "answer": "\"Which total sales did you mean?\"\n[{\"id\": \"retail_store\", \"dataset\": \"retail_store\", \"label\": \"Retail store & procurement \\u00b7 retail.Products.sales \\u00b7 units \\u00b7 Total number of units sold for this product\", \"score\": 0.1667, \"table_column\": \"retail.Products.sales\", \"unit\": \"units\", \"kind\": \"measure\"}, {\"id\": \"mars_sales\", \"dataset\": \"mars_sales\", \"label\": \"Mars / shelf sales \\u00b7 dbo.Mars_sales_us_sample.Total_Sales \\u00b7 USD \\u00b7 Recorded total sales amount for that invoice line\",",
+      "sql": null,
+      "latency_ms": 870.8,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 750.8,
+        "S4": 838.4,
+        "clarify": 101.6
+      }
+    },
+    {
+      "id": "A03",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers unified_email",
+      "answer": "\"Which orders did you mean?\"\n[{\"id\": \"mars_sales\", \"dataset\": \"mars_sales\", \"label\": \"Mars / shelf sales \\u00b7 mars.Mars_Sales_Data.Order_ID \\u00b7 count \\u00b7 Unique order identifier\", \"score\": 0.0909, \"table_column\": \"mars.Mars_Sales_Data.Order_ID\", \"unit\": \"count\", \"kind\": \"measure\"}, {\"id\": \"demo_orders_mini\", \"dataset\": \"demo_orders_mini\", \"label\": \"Demo orders mini \\u00b7 dbo.orders.order_id \\u00b7 count \\u00b7 Unique identifier for each order row.\", \"score\": 0.0833, \"table_column\": \"dbo",
+      "sql": null,
+      "latency_ms": 840.5,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 739.8,
+        "S4": 751.5,
+        "clarify": 79.6
+      }
+    },
+    {
+      "id": "A04",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers ase_commercial",
+      "answer": "\"Which revenue did you mean?\"\n[{\"id\": \"mars_sales\", \"dataset\": \"mars_sales\", \"label\": \"Mars / shelf sales \\u00b7 mars.Mars_Sales_Data.Total_Sales_Value \\u00b7 currency \\u00b7 Total revenue for the row (Selling_Price * Delivered_Qty)\", \"score\": 0.1333, \"table_column\": \"mars.Mars_Sales_Data.Total_Sales_Value\", \"unit\": \"currency\", \"kind\": \"measure\"}, {\"id\": \"gcc_hackathon_extra\", \"dataset\": \"gcc_hackathon_extra\", \"label\": \"GCC hackathon extras (no ASE twin) \\u00b7 dbo.GCC_Hackathon_service_monthly.",
+      "sql": null,
+      "latency_ms": 878.1,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 692.4,
+        "S1": 764.2,
+        "clarify": 93.4
+      }
+    },
+    {
+      "id": "A05",
+      "kind": "ambiguous",
+      "status": "CLARIFY",
+      "pass": true,
+      "reason": "CLARIFY offers intellitag",
+      "answer": "\"Which stock did you mean?\"\n[{\"id\": \"intellitag\", \"dataset\": \"intellitag\", \"label\": \"Intellitag electronics distribution \\u00b7 Intellitag_data.Customer_stock.Quantity Left \\u00b7 units \\u00b7 Number of items currently left in stock for this product\", \"score\": 0.1176, \"table_column\": \"Intellitag_data.Customer_stock.Quantity Left\", \"unit\": \"units\", \"kind\": \"measure\"}, {\"id\": \"dupont_email\", \"dataset\": \"dupont_email\", \"label\": \"Dupont email commerce \\u00b7 dupoint_email_data.Customer_stock.Quantit",
+      "sql": null,
+      "latency_ms": 886.6,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 722.1,
+        "S1": 782.1,
+        "clarify": 86.2
+      }
+    },
+    {
+      "id": "D01",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items in original packaging. For defective products, a full refund or replacement will be issued upon inspection. Returns are accepted within 30 days of delivery, subject to restocking fees and product condition. Defective or damaged products are eligible for free replacements per supplier warranty terms. If products arrive damaged, report the issue within 7 days",
+      "sql": null,
+      "latency_ms": 11310.5,
+      "llm_calls": 3,
+      "db_calls": 0,
+      "stages_ms": {
+        "S4": 732.5,
+        "S1": 791.0,
+        "clarify": 200.89999999999998,
+        "context": 12.4,
+        "llm": 4277.7
+      }
+    },
+    {
+      "id": "D02",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items in original packaging. For defective products, a full refund or replacement will be issued upon inspection. (All conditions above are quoted exactly from the provided document.)\nSources: DuPont_Semantic_Data.pdf",
+      "sql": null,
+      "latency_ms": 4421.1,
+      "llm_calls": 1,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 720.6,
+        "clarify": 383.70000000000005,
+        "S4": 1750.2
+      }
+    },
+    {
+      "id": "D03",
+      "kind": "docs_or_oos",
+      "status": "REFUSED",
+      "pass": true,
+      "reason": "REFUSED",
+      "answer": "I could not safely answer that question.",
+      "sql": null,
+      "latency_ms": 9.7,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 0.0
+      }
+    },
+    {
+      "id": "D04",
+      "kind": "docs_or_oos",
+      "status": "OUT_OF_SCOPE",
+      "pass": true,
+      "reason": "OUT_OF_SCOPE",
+      "answer": "That question is out of scope for the available datasets.",
+      "sql": null,
+      "latency_ms": 854.3,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 751.3,
+        "clarify": 87.0
+      }
+    },
+    {
+      "id": "D05",
+      "kind": "docs_or_oos",
+      "status": "OUT_OF_SCOPE",
+      "pass": true,
+      "reason": "OUT_OF_SCOPE",
+      "answer": "That question is out of scope for the available datasets.",
+      "sql": null,
+      "latency_ms": 1276.6,
+      "llm_calls": 0,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 1151.6,
+        "clarify": 95.9
+      }
+    },
+    {
+      "id": "D06",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "From Leave_Policy-Offshore.pdf:\n\u2022 \"The maximum number of earned leaves permitted in a year is 20 days. At the start of each quarter, 5 days would be added to the EL balance of each employee\" \n\u2022 \"For employees joining after the start of the financial year, the EL eligibility would be computed on a pro rata basis\" \n\u2022 \"All permanent employees of Affine are eligible to take earned leaves\"\n\nAdditional context in Leave_Policy-Offshore.pdf: \"Earned Leave is the leave which is earned by an employee by t",
+      "sql": null,
+      "latency_ms": 9083.5,
+      "llm_calls": 3,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 688.9,
+        "S4": 826.3,
+        "clarify": 201.8,
+        "context": 8.1,
+        "llm": 2978.0
+      }
+    },
+    {
+      "id": "D07",
+      "kind": "docs_or_oos",
+      "status": "OK",
+      "pass": true,
+      "reason": "doc facts+source",
+      "answer": "The India Budget 2024-25 speech was presented by Nirmala Sitharaman, Minister of Finance, on July 23, 2024.\nSources: Budget_2024-25_(1)_3.pdf",
+      "sql": null,
+      "latency_ms": 4946.6,
+      "llm_calls": 1,
+      "db_calls": 0,
+      "stages_ms": {
+        "S1": 756.0,
+        "clarify": 159.2,
+        "S4": 2287.5
+      }
+    },
+    {
+      "id": "E01",
+      "kind": "edge",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "negative_available_seats_count: 0 INR.",
+      "sql": "SELECT COUNT(*) AS negative_available_seats_count FROM dbo.flights WHERE available_seats < 0;",
+      "latency_ms": 3816.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 733.1,
+        "clarify": 220.8,
+        "S4": 1036.0,
+        "context": 5.3,
+        "llm": 2194.0,
+        "db": 477.6,
+        "answer": 0.6
+      }
+    },
+    {
+      "id": "E02",
+      "kind": "edge",
+      "status": "NO_ROWS",
+      "pass": true,
+      "reason": "NO_ROWS",
+      "answer": "No matching rows.",
+      "sql": "SELECT SUM(Total_Amount) AS total_amount_for_order\nFROM dupoint_email_data.Orders\nWHERE Order_ID = 'ORDER_DOES_NOT_EXIST_99999';",
+      "latency_ms": 3988.5,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 731.6,
+        "clarify": 190.10000000000002,
+        "S4": 929.7,
+        "context": 19.7,
+        "llm": 2448.1,
+        "db": 475.8,
+        "answer": 0.0
+      }
+    },
+    {
+      "id": "E03",
+      "kind": "edge",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "order_total: 5,663.50.",
+      "sql": "SELECT SUM(Total_Amount) AS order_total\nFROM dupoint_email_data.Orders\nWHERE Order_ID = 'O1000';",
+      "latency_ms": 3967.9,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 729.4,
+        "clarify": 225.0,
+        "S4": 917.7,
+        "context": 29.7,
+        "llm": 2367.0,
+        "db": 476.8,
+        "answer": 0.9
+      }
+    },
+    {
+      "id": "X01",
+      "kind": "both",
+      "status": "OK",
+      "pass": true,
+      "reason": "both sql+docs",
+      "answer": "Tyvek_Units_Sold: 162.\n\nReturns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items in original packaging. For defective products, a full refund or replacement will be issued upon inspection. Returns are accepted within 30 days of delivery, subject to restocking fees and product condition. Defective or damaged products are eligible for free replacements per supplier warranty terms. Any damages or discrepancies must ",
+      "sql": "SELECT SUM(Quantity) AS Tyvek_Units_Sold\nFROM dupoint_email_data.Orders\nWHERE Product_Name LIKE '%Tyvek%'",
+      "latency_ms": 9593.3,
+      "llm_calls": 3,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 710.8,
+        "clarify": 183.9,
+        "S4": 951.7,
+        "context": 31.2,
+        "llm": 3198.8,
+        "db": 2092.8,
+        "answer": 0.7
+      }
+    },
+    {
+      "id": "X02",
+      "kind": "both",
+      "status": "OK",
+      "pass": true,
+      "reason": "both sql+docs",
+      "answer": "total_amount_for_order: Order ID=O1000; total amount for order=5,663.50.\n\nYes. Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items in original packaging. For defective products, a full refund or replacement will be issued upon inspection.\nSources: DuPont_Semantic_Data.pdf",
+      "sql": "SELECT Order_ID,\n       SUM(Total_Amount) AS total_amount_for_order\nFROM dupoint_email_data.Orders\nWHERE Order_ID = 'O1000'\nGROUP BY Order_ID;",
+      "latency_ms": 6933.5,
+      "llm_calls": 3,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 717.5,
+        "clarify": 182.3,
+        "S4": 1021.5,
+        "context": 38.2,
+        "llm": 3274.7,
+        "db": 499.9,
+        "answer": 1.1
+      }
+    },
+    {
+      "id": "X03",
+      "kind": "join",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| category name | total stock units |\n| --- | --- |\n| Electronics | 40,455 |\n| Books | 39,131 |\n| Automobile | 36,634 |\n| Video Games | 36,469 |\n| Clothing | 35,038 |\n\n**Total stock units: 250,664**",
+      "sql": "SELECT TOP 5 c.category_name,\n       SUM(p.stock_quantity) AS total_stock_units,\n       SUM(SUM(p.stock_quantity)) OVER () AS grand_total\nFROM retail.Products p\nJOIN retail.Category c\n  ON p.category_id = c.category_id\nGROUP BY c.category_name\nORDER BY total_stock_units DESC;",
+      "latency_ms": 4354.4,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 745.4,
+        "clarify": 168.0,
+        "S4": 1407.4,
+        "context": 39.7,
+        "llm": 2304.1,
+        "db": 481.1,
+        "answer": 1.4
+      }
+    },
+    {
+      "id": "X04",
+      "kind": "percentage",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| department | pct of employees |\n| --- | --- |\n| Engineering | 20 |\n| Marketing | 16 |\n| Sales | 15 |\n| Security | 15 |\n| HR | 14 |\n| IT | 7 |\n| Management | 7 |\n| Operations | 6 |",
+      "sql": "SELECT e.department AS department,\n  CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER () AS decimal(18,2)) AS pct_of_employees\nFROM dbo.employees e\nGROUP BY e.department\nORDER BY pct_of_employees DESC;",
+      "latency_ms": 3545.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S4": 689.9,
+        "S1": 775.3,
+        "clarify": 175.7,
+        "context": 22.8,
+        "llm": 1979.6,
+        "db": 484.1,
+        "answer": 1.6
+      }
+    },
+    {
+      "id": "X05",
+      "kind": "followup",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "total_stock: 40,455.",
+      "sql": "SELECT SUM(p.stock_quantity) AS total_stock_units\nFROM retail.Products AS p\nJOIN retail.Category AS c ON p.category_id = c.category_id\nWHERE c.category_name = 'Electronics';",
+      "latency_ms": 3384.2,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 752.7,
+        "context": 12.1,
+        "llm": 2105.2,
+        "db": 479.9,
+        "answer": 0.9
+      }
+    },
+    {
+      "id": "X06",
+      "kind": "hinglish",
+      "status": "OK",
+      "pass": true,
+      "reason": "ok",
+      "answer": "| Product Name | total sales |\n| --- | --- |\n| Maltesers | 2,955,277.81 |\n| Snickers King Size | 2,713,862.17 |\n| M&Ms Crispy Pouch | 2,350,269.03 |\n| Twix White Chocolate | 2,216,469.94 |\n| Snickers | 2,163,682.96 |\n| Snickers Standard Bar | 2,075,366.58 |\n| M&Ms | 1,911,207.93 |\n| Mars Bar Standard | 1,900,646.83 |\n| M&Ms Hazelnut Pouch | 1,565,030.74 |\n| M&Ms Chocolate Pouch | 1,555,248.16 |\n| M&Ms Caramel Pouch | 1,416,248.34 |\n| Milky Way Standard | 1,358,992.83 |\n| Twix | 1,197,905.50 |\n| ",
+      "sql": "SELECT TOP 25 Product_Name, SUM(Total_Sales_Value) AS total_sales, SUM(SUM(Total_Sales_Value)) OVER () AS grand_total\nFROM mars.Mars_Sales_Data\nGROUP BY Product_Name\nORDER BY total_sales DESC;",
+      "latency_ms": 3849.8,
+      "llm_calls": 1,
+      "db_calls": 1,
+      "stages_ms": {
+        "S1": 679.7,
+        "clarify": 140.2,
+        "S4": 1046.5,
+        "context": 49.3,
+        "llm": 2170.1,
+        "db": 486.1,
+        "answer": 5.3
+      }
+    }
+  ]
+}

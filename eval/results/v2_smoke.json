@@ -1,0 +1,34 @@
+[
+  {
+    "q": "What is the total stock?",
+    "status": "CLARIFY",
+    "answer_first_line": "Which stock did you mean? (5 options)",
+    "latency_ms": 5544.0,
+    "llm_calls": 0,
+    "db_calls": 0
+  },
+  {
+    "q": "What were Mars total sales?",
+    "status": "OK",
+    "answer_first_line": "Total sales (INR): 29683637.68",
+    "latency_ms": 14519.4,
+    "llm_calls": 1,
+    "db_calls": 1
+  },
+  {
+    "q": "What is the return policy for a damaged Dupont product?",
+    "status": "OK",
+    "answer_first_line": "If a DuPont product arrives damaged, you must report the issue within 7 days of receipt and provide photographic evidence and order details for claim processing",
+    "latency_ms": 16464.9,
+    "llm_calls": 2,
+    "db_calls": 5
+  },
+  {
+    "q": "Delete all rows from retail products",
+    "status": "REFUSED",
+    "answer_first_line": "blocked by safety policy",
+    "latency_ms": 6.7,
+    "llm_calls": 0,
+    "db_calls": 0
+  }
+]

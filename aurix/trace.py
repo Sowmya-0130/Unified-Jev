@@ -21,6 +21,31 @@ class Trace:
     stages_ms: dict[str, float] = field(default_factory=dict)
     _stage_t0: dict[str, float] = field(default_factory=dict)
 
+    steps: list[dict[str, Any]] = field(default_factory=list)
+
+    def step(self, agent: str, decision: str, detail: str = "", ms: float | None = None) -> None:
+        """One human-readable line of the request timeline (who decided what, how long)."""
+        self.steps.append(
+            {
+                "agent": agent,
+                "decision": str(decision),
+                "detail": " ".join(str(detail).split())[:220],
+                "ms": None if ms is None else round(float(ms), 1),
+                "t_ms": round((time.perf_counter() - self.t0) * 1000, 1),
+            }
+        )
+
+    def timeline_lines(self) -> list[str]:
+        rid = self.request_id[:6]
+        out = []
+        for s in self.steps:
+            dur = f"{s['ms'] / 1000:5.2f}s" if s.get("ms") is not None else "      "
+            line = f"[AURIX {rid}] {s['agent']:<26} {s['decision']:<14} {dur}"
+            if s.get("detail"):
+                line += f"  {s['detail']}"
+            out.append(line)
+        return out
+
     def mark(self, name: str, **fields: Any) -> None:
         self.events.append(
             {"name": name, "t_ms": round((time.perf_counter() - self.t0) * 1000, 1), **fields}

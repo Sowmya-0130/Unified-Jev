@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -172,9 +173,23 @@ def _response(
 def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = None) -> dict[str, Any]:
     settings = kb.settings
     fq = stripped_q or question
+    tr = get_trace()
+
+    def _gen_step(label: str, g: dict[str, Any], t0: float) -> None:
+        ms = (time.perf_counter() - t0) * 1000
+        if g.get("cannot_answer_from_tables"):
+            tr.step(label, "NO TABLE ANSWER", "tables cannot answer -> documents", ms)
+            return
+        v = g.get("_validate") or {}
+        verdict = "SQL ok" if v.get("ok", True) and g.get("sql") else "SQL invalid"
+        why = "" if verdict == "SQL ok" else f"{v.get('message') or 'empty sql'} | "
+        tr.step(label, verdict, f"[{dataset_id}] " + why + str(g.get("sql") or ""), ms)
+
+    t0 = time.perf_counter()
     gen = generate_sql(
         kb, question, dataset_id, settings=settings, filter_question=fq
     )
+    _gen_step("Sql_Generator (LLM)", gen, t0)
     docs_sub = str(gen.get("docs_subquestion") or "").strip()
     if gen.get("cannot_answer_from_tables"):
         return _response(
@@ -211,6 +226,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
         cols = gen.get("_column_lists") or {}
         if cols:
             repair_msg += " | real columns: " + json.dumps(cols, ensure_ascii=False)[:4000]
+        t0 = time.perf_counter()
         gen2 = generate_sql(
             kb,
             question,
@@ -221,6 +237,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
             force=True,
             filter_question=fq,
         )
+        _gen_step("Sql_Generator repair", gen2, t0)
         docs_sub = str(gen2.get("docs_subquestion") or docs_sub).strip()
         if gen2.get("cannot_answer_from_tables"):
             return _response(
@@ -240,9 +257,12 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
                 extras={"docs_subquestion": docs_sub},
             )
 
+    t0 = time.perf_counter()
     try:
         rows = execute_readonly(sql, timeout_s=settings.sql_timeout_s)
+        tr.step("Sql_tool (DB read-only)", f"{len(rows)} row(s)", "", (time.perf_counter() - t0) * 1000)
     except Exception as exc:  # noqa: BLE001
+        tr.step("Sql_tool (DB read-only)", "SQL ERROR", str(exc)[:160], (time.perf_counter() - t0) * 1000)
         msg = str(exc).lower()
         if any(s in msg for s in ("8114", "(245)", "22018", "conversion failed", "error converting")):
             no_rows = _id_conversion_no_rows(question, sql)
@@ -250,6 +270,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
                 no_rows["dataset"] = dataset_id
                 return no_rows
         log.warning("sql exec failed: %s: %s", type(exc).__name__, exc)
+        t0 = time.perf_counter()
         gen2 = generate_sql(
             kb,
             question,
@@ -261,6 +282,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
             filter_question=fq,
         )
         docs_sub = str(gen2.get("docs_subquestion") or docs_sub).strip()
+        _gen_step("Sql_Generator repair", gen2, t0)
         sql2 = str(gen2.get("sql") or "")
         plan = gen2.get("plan") if isinstance(gen2.get("plan"), dict) else plan
         value_hits = gen2.get("_value_hits") or value_hits
@@ -270,8 +292,10 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
                 Status.ERROR, user_safe_error("error"), dataset=dataset_id, sql=sql,
                 extras={"docs_subquestion": docs_sub},
             )
+        t0 = time.perf_counter()
         try:
             rows = execute_readonly(sql2, timeout_s=settings.sql_timeout_s)
+            tr.step("Sql_tool retry", f"{len(rows)} row(s)", "", (time.perf_counter() - t0) * 1000)
             sql = sql2
         except Exception as exc2:  # noqa: BLE001
             msg2 = str(exc2).lower()
@@ -299,6 +323,7 @@ def _run_sql(kb, question: str, dataset_id: str, *, stripped_q: str | None = Non
         ranked_top_n=settings.ranked_top_n,
         list_cap=settings.list_cap,
     )
+    tr.step("Answer builder (code)", status.value, "template from rows + grounding check")
     return _response(
         status,
         answer,
@@ -348,15 +373,39 @@ def run_pipeline(
     progress_callback=None,
 ) -> dict[str, Any]:
     try:
-        return _run_pipeline_inner(
+        resp = _run_pipeline_inner(
             question,
             session=session,
             progress_callback=progress_callback,
         )
     except Exception as exc:  # noqa: BLE001
         log.exception("pipeline inner failure")
-        begin_trace()
-        return _response(Status.ERROR, user_safe_error("error"))
+        get_trace().step("Pipeline", "ERROR", f"{type(exc).__name__}")
+        resp = _response(Status.ERROR, user_safe_error("error"))
+    return _finish_timeline(question, resp)
+
+
+def _finish_timeline(question: str, resp: dict[str, Any]) -> dict[str, Any]:
+    """Attach the request timeline to the response and print it to the terminal.
+
+    Shows, for every question: who decided what (JEV S1/S4/S13, dataset decision,
+    Sql_Generator, Sql_tool, llm_answer_maker), the decision and the time taken.
+    Set AURIX_TRACE_PRINT=0 to silence the terminal print (the UI panel still gets it).
+    """
+    tr = get_trace()
+    status = str(resp.get("status") or "")
+    answer = str(resp.get("answer") or resp.get("clarifying_question") or "")
+    tr.step(
+        "Answer",
+        status,
+        f"{answer[:140]} | total {tr.latency_ms / 1000:.2f}s llm={tr.llm_calls} db={tr.db_calls}",
+    )
+    resp["steps"] = list(tr.steps)
+    if os.environ.get("AURIX_TRACE_PRINT", "1").strip().lower() not in {"0", "false", "no", "off"}:
+        q = " ".join(str(question).split())[:160]
+        lines = [f"[AURIX {tr.request_id[:6]}] Question: {q}", *tr.timeline_lines()]
+        print("\n".join(lines), flush=True)
+    return resp
 
 
 def _run_pipeline_inner(
@@ -398,20 +447,31 @@ def _run_pipeline_inner(
     fut_s1 = submit_with_trace(pool, _s1)
     fut_s4 = None if dataset_pick else submit_with_trace(pool, _s4)
 
+    _route_seen: list[str] = []
+
     def _route_result() -> str:
         if fut_s4 is None:
-            return "SQL"
-        try:
-            return fut_s4.result(timeout=max(2.0, settings.route_timeout_s * 2 + 4))
-        except (TimeoutError, FuturesTimeout):
-            fut_s4.cancel()
-            return "BOTH"
+            route_val, why = "SQL", "user picked a dataset"
+        else:
+            try:
+                route_val, why = fut_s4.result(timeout=max(2.0, settings.route_timeout_s * 2 + 4)), ""
+            except (TimeoutError, FuturesTimeout):
+                fut_s4.cancel()
+                route_val, why = "BOTH", "timeout -> BOTH"
+        if not _route_seen:
+            _route_seen.append(route_val)
+            tr_ = get_trace()
+            tr_.step("S4 Route (JEV)", route_val, why, tr_.stages_ms.get("S4"))
+        return route_val
 
     try:
         blocked, reason = fut_s1.result(timeout=max(2.0, settings.safety_timeout_s * 2 + 4))
     except (TimeoutError, FuturesTimeout):
         fut_s1.cancel()
         blocked, reason = Status.REFUSED, user_safe_error("refused")
+    tr = get_trace()
+    tr.step("S1 Safety (JEV)", "BLOCKED" if blocked is not None else "ALLOWED",
+            "" if blocked is None else str(reason or ""), tr.stages_ms.get("S1"))
 
     if blocked is not None:
         return _response(blocked, user_safe_error("refused"))
@@ -421,6 +481,7 @@ def _run_pipeline_inner(
         if fut_s4 is not None:
             _route_result()
         hit = dict(_CACHE[ck])
+        get_trace().step("Cache", "HIT", "same question answered before")
         hit["cache_hit"] = True
         hit["latency_ms"] = get_trace().latency_ms
         return hit
@@ -428,6 +489,7 @@ def _run_pipeline_inner(
     kb = load_knowledge()
 
     if dataset_pick:
+        get_trace().step("Dataset decision", "USE", f"{dataset_pick} (picked by user)")
         if kb.is_internal(dataset_pick):
             return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
         stripped = strip_dataset_name_tokens(kb, question)
@@ -444,6 +506,7 @@ def _run_pipeline_inner(
         kb, question, docs_score=0.0, semantic_clarify=False
     )
     if predecision.kind == "OUT_OF_SCOPE":
+        get_trace().step("Dataset decision", "OUT_OF_SCOPE", "question names an internal/excluded table")
         return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))
 
     if predecision.kind == "CLARIFY":
@@ -464,12 +527,15 @@ def _run_pipeline_inner(
 
     if docs_future is not None:
         docs_score, docs_chunks = docs_future.result()
+        top_src = docs_chunks[0].get("source") if docs_chunks else "-"
+        get_trace().step("Docs retriever", f"score {docs_score:.3f}", f"top source: {top_src}")
 
     from aurix.dataset_decide import _named_dataset
 
     named_ds = _named_dataset(kb, question)
     if route == "DOCS" and named_ds and not kb.is_internal(named_ds):
         route = "BOTH"  # named dataset: try SQL; docs leg/fallback covers policy questions
+        get_trace().step("Route override", "BOTH", f"question names dataset {named_ds}")
     if route == "DOCS":
         status, answer, sources = answer_docs(
             kb, question, chunks=docs_chunks, score=docs_score
@@ -487,6 +553,10 @@ def _run_pipeline_inner(
     if predecision.kind != "CLARIFY" or docs_future is not None:
         decision = decide_dataset(kb, question, docs_score=docs_score)
     stripped = decision.stripped_question or strip_dataset_name_tokens(kb, question)
+    _detail = decision.dataset or (f"term '{decision.term}'" if decision.term else "")
+    if decision.kind == "CLARIFY":
+        _detail = f"term '{decision.term}' in {len(decision.options or [])} datasets -> ask user"
+    get_trace().step("Dataset decision", decision.kind, _detail)
 
     if decision.kind == "OUT_OF_SCOPE":
         return _response(Status.OUT_OF_SCOPE, user_safe_error("oos"))

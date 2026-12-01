@@ -164,6 +164,46 @@ def warm_odbc_connection() -> bool:
         return False
 
 
+# --- SQL error classification (moved from sql_pipeline.py) ---
+PERMANENT_SQL_MARKERS: tuple[str, ...] = (
+    "40515",
+    "(207)",
+    "207)",
+    "(208)",
+    "208)",
+    "(102)",
+    "102)",
+    "(229)",
+    "229)",
+)
+
+
+TRANSIENT_SQL_MARKERS: tuple[str, ...] = (
+    "1205",
+    "deadlock",
+    "connection reset",
+    "timeout",
+    "08s01",
+    "40197",
+    "40613",
+)
+
+
+def classify_sql_exception(exc: BaseException | str) -> str:
+    text = str(exc).lower()
+    for m in PERMANENT_SQL_MARKERS:
+        if m.lower() in text:
+            return "permanent"
+    for m in TRANSIENT_SQL_MARKERS:
+        if m.lower() in text:
+            return "transient"
+    return "unknown"
+
+
+def max_retries_for_exception(exc: BaseException | str) -> int:
+    return 0 if classify_sql_exception(exc) == "permanent" else 1
+
+
 def _fetch_dataframe_readonly_inner(sql: str):
     """Run ODBC read loop (used under SQL_QUERY_TIMEOUT_S wall clock cap).
 
@@ -171,10 +211,9 @@ def _fetch_dataframe_readonly_inner(sql: str):
     """
     import pandas as pd
 
-    from sql_safety import assert_readonly_sql
+    from aurix.readonly_sql import assert_readonly_sql
 
     assert_readonly_sql(sql)
-    from sql_pipeline import classify_sql_exception, max_retries_for_exception
 
     last_err: Exception | None = None
     max_try = 1

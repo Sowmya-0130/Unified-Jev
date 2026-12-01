@@ -250,6 +250,8 @@ def answer_docs(
         tr.mark("docs_empty")
         return Status.OK, "", []
 
+    import time as _time
+    _t0 = _time.perf_counter()
     data = chat_json(
         "You answer ONLY from provided document chunks. "
         "Answer strictly from the document matching question qualifiers "
@@ -270,8 +272,14 @@ def answer_docs(
     if answer.lower().startswith("not found"):
         answer = ""
     sources = [str(s) for s in (data.get("sources") or [])]
+    tr.step("llm_answer_maker (LLM)", "answer" if answer else "no answer",
+            ", ".join(sources[:3]), (_time.perf_counter() - _t0) * 1000)
     if not sources and answer:
         sources = sorted({str(c.get("source")) for c in chunks if c.get("source")})[:5]
+    if not answer:
+        # nothing to check: skip the JEV S13 call (saves ~1 s)
+        tr.mark("docs_empty_answer")
+        return Status.OK, "", sources
     slim = [{"source": c.get("source"), "content": c.get("content")} for c in chunks]
     critic_context = [
         f"{c.get('source') or ''}\n{c.get('content') or ''}" for c in chunks
@@ -282,8 +290,12 @@ def answer_docs(
     try:
         from jev_client import jev_critic_check
 
+        _t1 = _time.perf_counter()
         crit = jev_critic_check(question, answer, critic_context)
         logging.getLogger("aurix.docs").info("critic verdict=%s", crit)
+        _verdict = "UNAVAILABLE" if isinstance(crit, dict) and crit.get("unavailable") else (
+            "NOT GROUNDED" if isinstance(crit, dict) and crit.get("block") else "GROUNDED")
+        tr.step("S13 Critic (JEV)", _verdict, "", (_time.perf_counter() - _t1) * 1000)
         if isinstance(crit, dict) and crit.get("block") and not crit.get("unavailable"):
             tr.mark("docs_s13_fail")
             return Status.OK, "", sources
@@ -293,6 +305,7 @@ def answer_docs(
                 return Status.OK, "", sources
     except Exception:  # noqa: BLE001
         tr.mark("docs_s13_unavailable")
+        tr.step("S13 Critic (JEV)", "UNAVAILABLE", "answer dropped (fail-closed)")
         return Status.OK, "", sources
 
 

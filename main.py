@@ -162,8 +162,19 @@ _INTERNAL_REASONING = frozenset(
 
 
 def _thought_process_lines(final_output: dict) -> list[tuple[str, str]]:
-    """Rows for the optional thought-process panel (routing metadata only)."""
+    """Rows for the thought-process panel: the v2 request timeline (who decided what)."""
     lines: list[tuple[str, str]] = []
+    steps = final_output.get("steps")
+    if isinstance(steps, list) and steps:
+        for s in steps:
+            if not isinstance(s, dict):
+                continue
+            ms = s.get("ms")
+            took = f" ({ms / 1000:.2f}s)" if isinstance(ms, (int, float)) else ""
+            detail = _ui_text(s.get("detail"))
+            value = f"{_ui_text(s.get('decision'))}{took}" + (f" — {detail}" if detail else "")
+            lines.append((_ui_text(s.get("agent")), value))
+        return lines
     analysis_type = _ui_text(final_output.get("analysis_type"))
     if _is_meaningful_analysis_type(analysis_type):
         lines.append(("Analysis Type", analysis_type))
@@ -198,9 +209,8 @@ def _is_both_independent(final_output: dict) -> bool:
 
 
 def _is_user_facing_exit(final_output: dict) -> bool:
-    from pipeline_exits import is_user_facing_exit
-
-    return is_user_facing_exit(final_output)
+    """v2: refused / out-of-scope / no-rows / error answers are shown as plain text."""
+    return _ui_text(final_output.get("status")) in {"REFUSED", "OUT_OF_SCOPE", "NO_ROWS", "ERROR"}
 
 
 def _response_type_key(final_output: dict) -> str:
@@ -394,7 +404,9 @@ def _render_answer_blocks(
 
 
 def _show_thought_process_panel(final_output: dict) -> bool:
-    """Hide the sidebar when only db_name is set (common when JEV skips routing_agent)."""
+    """Show the panel whenever the v2 timeline is present."""
+    if isinstance(final_output.get("steps"), list) and final_output.get("steps"):
+        return True
     analysis_type = _ui_text(final_output.get("analysis_type"))
     reasoning = _ui_text(final_output.get("Reasoning"))
     return _is_meaningful_analysis_type(analysis_type) or bool(reasoning)
@@ -559,12 +571,6 @@ def _render_assistant_body(
     msg_idx: int | None = None,
     question: str = "",
 ) -> None:
-    from ui_degradation import degradation_warning
-
-    warn = degradation_warning(final_output)
-    if warn:
-        st.warning(f"⚠️ {warn}")
-
     if _is_cache_hit(final_output):
         st.caption("Cached response")
 
@@ -629,7 +635,7 @@ def _render_assistant_body(
         with st.expander("🤖 AI Thought Process", expanded=False):
             for label, value in thought_lines:
                 icon = icons.get(label, "")
-                st.markdown(f"**{icon} {label}:** {value}")
+                st.markdown(f"**{icon} {label}:** {_ui_text(value).replace('*', chr(92) + '*')}")
             if usage_line:
                 st.markdown(f"**💰 Usage:** {usage_line}")
             if generated_sql:
