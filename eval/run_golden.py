@@ -362,6 +362,9 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if pipeline == "v2":
+        from aurix.pipeline import warm_runtime
+
+        warm_runtime()
         print("v2 in-process pipeline", flush=True)
     else:
         print(f"warming {pipeline} worker…", flush=True)

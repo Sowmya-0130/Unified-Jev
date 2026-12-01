@@ -85,7 +85,7 @@ def test_explicit_dataset_sql_pick_skips_docs_discovery(monkeypatch):
     assert result["dataset"] == "hr_employees"
 
 
-def test_glossary_clarify_skips_docs_retrieval(monkeypatch):
+def test_glossary_clarify_uses_low_docs_score_before_asking(monkeypatch):
     import aurix.pipeline as pipeline
     from aurix.dataset_decide import DatasetDecision
 
@@ -103,12 +103,11 @@ def test_glossary_clarify_skips_docs_retrieval(monkeypatch):
             options=[{"dataset": "retail_store", "label": "Retail"}],
         ),
     )
+    retrieve_calls = []
     monkeypatch.setattr(
         pipeline,
         "retrieve_docs",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("a SQL clarification should not retrieve docs")
-        ),
+        lambda *_args, **_kwargs: (retrieve_calls.append(True) or (0.0, [])),
     )
 
     result = pipeline._run_pipeline_inner(
@@ -117,6 +116,7 @@ def test_glossary_clarify_skips_docs_retrieval(monkeypatch):
 
     assert result["status"] == "CLARIFY"
     assert result["options"][0]["dataset"] == "retail_store"
+    assert retrieve_calls == [True]
 
 
 def test_ambiguous_clarify_preflight_does_not_embed(monkeypatch):

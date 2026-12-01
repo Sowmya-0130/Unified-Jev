@@ -14,6 +14,7 @@ T = TypeVar("T")
 class Trace:
     request_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     t0: float = field(default_factory=time.perf_counter)
+    request_deadline: float | None = None
     llm_calls: int = 0
     db_calls: int = 0
     events: list[dict[str, Any]] = field(default_factory=list)
@@ -78,8 +79,13 @@ class Trace:
 _TRACE: ContextVar[Trace | None] = ContextVar("aurix_trace", default=None)
 
 
-def begin_trace() -> Trace:
-    tr = Trace()
+def begin_trace(request_deadline_s: float | None = None) -> Trace:
+    deadline = (
+        time.monotonic() + max(0.0, float(request_deadline_s))
+        if request_deadline_s is not None
+        else None
+    )
+    tr = Trace(request_deadline=deadline)
     _TRACE.set(tr)
     return tr
 
@@ -89,6 +95,29 @@ def get_trace() -> Trace:
     if tr is None:
         tr = begin_trace()
     return tr
+
+
+class RequestDeadlineExceeded(TimeoutError):
+    """Raised when starting another operation would exceed the request deadline."""
+
+
+def remaining_request_s() -> float | None:
+    deadline = get_trace().request_deadline
+    return None if deadline is None else max(0.0, deadline - time.monotonic())
+
+
+def record_deadline_hit(skipped: str) -> None:
+    tr = get_trace()
+    if not any(step.get("agent") == "Deadline" for step in tr.steps):
+        tr.step("Deadline", "hit", skipped)
+
+
+def require_request_time(skipped: str) -> float | None:
+    remaining = remaining_request_s()
+    if remaining is not None and remaining <= 0:
+        record_deadline_hit(skipped)
+        raise RequestDeadlineExceeded(f"request deadline exceeded before {skipped}")
+    return remaining
 
 
 def run_in_trace_context(fn: Callable[[], T]) -> T:

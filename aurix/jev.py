@@ -14,6 +14,7 @@ from aurix.config import (
     JEV_MAX_CONCURRENCY, JEV_MODEL, JEV_RETRY_BASE_MS, JEV_RETRY_MAX,
     JEV_TIMEOUT_MS,
 )
+from aurix.trace import record_deadline_hit, remaining_request_s
 
 log = logging.getLogger("aurix.jev")
 _HTTP: httpx.Client | None = None
@@ -131,7 +132,15 @@ def _jev_post(state: str, questions: dict[str, Any], *, timeout_s: float | None 
     if _breaker_is_open():
         _set_call(failure="circuit_open")
         return None
-    budget = max(0.05, min(float(timeout_s or AURIX_NETWORK_CALL_TIMEOUT_S), AURIX_NETWORK_CALL_TIMEOUT_S))
+    requested_budget = AURIX_NETWORK_CALL_TIMEOUT_S if timeout_s is None else float(timeout_s)
+    budget = max(0.001, min(requested_budget, AURIX_NETWORK_CALL_TIMEOUT_S))
+    request_remaining = remaining_request_s()
+    if request_remaining is not None:
+        if request_remaining <= 0:
+            record_deadline_hit("JEV call")
+            _set_call(failure="request_deadline")
+            return None
+        budget = min(budget, request_remaining)
     deadline = time.monotonic() + budget
     last_failure: str | None = None
     retry_reason: str | None = None
@@ -145,7 +154,23 @@ def _jev_post(state: str, questions: dict[str, Any], *, timeout_s: float | None 
             break
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="aurix_jev")
         def _post_once() -> httpx.Response:
-            with _SLOT:
+            request_left = remaining_request_s()
+            if request_left is not None:
+                if request_left <= 0:
+                    record_deadline_hit("JEV call")
+                    raise TimeoutError("request deadline exceeded before JEV call")
+                call_remaining = min(remaining, request_left)
+            else:
+                call_remaining = remaining
+            if not _SLOT.acquire(timeout=call_remaining):
+                raise httpx.PoolTimeout("JEV concurrency slot exceeded call deadline")
+            try:
+                request_left = remaining_request_s()
+                if request_left is not None:
+                    if request_left <= 0:
+                        record_deadline_hit("JEV call")
+                        raise TimeoutError("request deadline exceeded before JEV call")
+                    call_remaining = min(call_remaining, request_left)
                 return _http_client().post(
                     f"{JEV_API_BASE.rstrip('/')}/v1/systemone",
                     headers={
@@ -153,7 +178,15 @@ def _jev_post(state: str, questions: dict[str, Any], *, timeout_s: float | None 
                         "Content-Type": "application/json",
                     },
                     json={"model": JEV_MODEL, "state": state, "questions": questions},
+                    timeout=httpx.Timeout(
+                        connect=call_remaining,
+                        read=call_remaining,
+                        write=call_remaining,
+                        pool=call_remaining,
+                    ),
                 )
+            finally:
+                _SLOT.release()
         future = executor.submit(_post_once)
         response: httpx.Response | None = None
         try:
@@ -295,7 +328,7 @@ def jev_routing_decision(
 
 
 def jev_critic_check(
-    question: str, answer: str, context_chunks: list
+    question: str, answer: str, context_chunks: list, *, timeout_s: float | None = None
 ) -> dict[str, Any]:
     fallback = {
         "is_faithful": 1.0, "no_hallucination": 1.0, "ok": False,
@@ -316,6 +349,7 @@ def jev_critic_check(
                 "instructions": "Does the System answer avoid introducing facts, figures, or entities that are NOT mentioned anywhere in the Retrieved context?",
             },
         },
+        timeout_s=timeout_s,
     )
     info = jev_last_call_info()
     if answers is None:

@@ -8,10 +8,11 @@ from collections import Counter
 from typing import Any
 
 from aurix.db import execute_readonly
+from aurix.executor import run_with_timeout
 from aurix.knowledge import Knowledge, strip_guess
 from aurix.llm import chat_json, llm_timeline_detail
 from aurix.status import Status
-from aurix.trace import get_trace
+from aurix.trace import get_trace, record_deadline_hit, remaining_request_s
 
 _DOC_INDEX: list[dict[str, Any]] | None = None
 _DOC_INDEX_BUILT = False
@@ -164,6 +165,50 @@ def pdf_chunk_counts() -> dict[str, int]:
     return dict(Counter((c.get("source") or "?") for c in (_DOC_INDEX or [])))
 
 
+def _build_critic_context(
+    answer: str, chunks: list[dict[str, Any]], sources: list[str]
+) -> list[str]:
+    cited = {source.strip().casefold() for source in sources if source.strip()}
+    cited_chunks = [
+        chunk for chunk in chunks
+        if str(chunk.get("source") or "").strip().casefold() in cited
+    ]
+    evidence_chunks = cited_chunks or chunks
+    answer_tokens = set(re.findall(r"\b[\w]+\b", answer.lower()))
+    sentences: list[tuple[int, int, str, str]] = []
+    position = 0
+    for chunk in evidence_chunks:
+        source = str(chunk.get("source") or "").strip()
+        content = str(chunk.get("content") or "")
+        for raw_sentence in re.split(r"(?<=[.!?])\s+|\n+", content):
+            sentence = " ".join(raw_sentence.split())
+            if not sentence:
+                continue
+            tokens = set(re.findall(r"\b[\w]+\b", sentence.lower()))
+            score = sum(2 if token.isdigit() else 1 for token in tokens & answer_tokens)
+            sentences.append((score, position, source, sentence))
+            position += 1
+
+    sentences.sort(key=lambda item: (-item[0], item[1]))
+    evidence: list[str] = []
+    current = ""
+    for _, _, source, sentence in sentences:
+        prefix = f"{source}: " if source else ""
+        sentence = sentence[: max(0, 400 - len(prefix))]
+        item = prefix + sentence
+        if not item:
+            continue
+        if current and len(current) + 1 + len(item) > 400:
+            evidence.append(current)
+            current = ""
+        if len(evidence) >= 5:
+            break
+        current = f"{current}\n{item}" if current else item
+    if current and len(evidence) < 5:
+        evidence.append(current)
+    return evidence
+
+
 def retrieve_docs(kb: Knowledge, query: str, *, top: int = 5) -> tuple[float, list[dict]]:
     if not _DOC_INDEX_BUILT or _DOC_INDEX is None:
         build_docs_index(kb)
@@ -277,9 +322,7 @@ def answer_docs(
         # nothing to check: skip the JEV S13 call (saves ~1 s)
         tr.mark("docs_empty_answer")
         return Status.OK, "", sources
-    critic_context = [
-        f"{c.get('source') or ''}\n{c.get('content') or ''}" for c in chunks
-    ]
+    critic_context = _build_critic_context(answer, chunks, sources)
     import logging
     logging.getLogger("aurix.docs").info("pre_critic answer=%s", answer[:500])
 
@@ -287,10 +330,21 @@ def answer_docs(
         from aurix.jev import jev_critic_check
 
         _t1 = _time.perf_counter()
-        crit = jev_critic_check(
-            question,
-            answer,
-            critic_context,
+        critic_timeout = float(getattr(kb.settings, "safety_timeout_s", 3.0))
+        request_remaining = remaining_request_s()
+        if request_remaining is not None:
+            if request_remaining <= 0:
+                record_deadline_hit("S13 critic")
+                return Status.OK, "", sources
+            critic_timeout = min(critic_timeout, request_remaining)
+        crit = run_with_timeout(
+            lambda: jev_critic_check(
+                question,
+                answer,
+                critic_context,
+                timeout_s=critic_timeout,
+            ),
+            critic_timeout,
         )
         logging.getLogger("aurix.docs").info("critic verdict=%s", crit)
         unavailable = not isinstance(crit, dict) or bool(crit.get("unavailable"))

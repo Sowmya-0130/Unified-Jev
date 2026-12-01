@@ -4,9 +4,19 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from typing import Any, Callable
 
-from aurix.trace import get_trace
+import httpx
+
+from aurix.executor import run_with_timeout
+from aurix.trace import (
+    RequestDeadlineExceeded,
+    get_trace,
+    record_deadline_hit,
+    remaining_request_s,
+    require_request_time,
+)
 
 _ChatFn = Callable[..., dict[str, Any]]
 _override: _ChatFn | None = None
@@ -142,6 +152,50 @@ def chat_json(
 ) -> dict[str, Any]:
     """Structured JSON chat. Counts every Azure request on the active Trace."""
     tr = get_trace()
+    request_remaining = require_request_time(f"{agent} (LLM)")
+    call_deadline = time.monotonic() + max(
+        0.001,
+        min(
+            float(timeout_s),
+            request_remaining if request_remaining is not None else float(timeout_s),
+        ),
+    )
+
+    def _bounded_call(call: Callable[[], Any]) -> Any:
+        remaining = call_deadline - time.monotonic()
+        request_left = remaining_request_s()
+        if request_left is not None:
+            if request_left <= 0:
+                record_deadline_hit(f"{agent} (LLM)")
+                raise RequestDeadlineExceeded(
+                    f"request deadline exceeded before {agent} (LLM)"
+                )
+            remaining = min(remaining, request_left)
+        if remaining <= 0:
+            raise TimeoutError(f"{agent} LLM call deadline exceeded")
+        def _invoke() -> Any:
+            actual_remaining = call_deadline - time.monotonic()
+            request_left = remaining_request_s()
+            if request_left is not None:
+                if request_left <= 0:
+                    record_deadline_hit(f"{agent} (LLM)")
+                    raise RequestDeadlineExceeded(
+                        f"request deadline exceeded before {agent} (LLM)"
+                    )
+                actual_remaining = min(actual_remaining, request_left)
+            if actual_remaining <= 0:
+                raise TimeoutError(f"{agent} LLM call deadline exceeded")
+            return call(
+                httpx.Timeout(
+                    connect=actual_remaining,
+                    read=actual_remaining,
+                    write=actual_remaining,
+                    pool=actual_remaining,
+                )
+            )
+
+        return run_with_timeout(_invoke, remaining)
+
     if _override is not None:
         tr.record_llm(
             agent,
@@ -152,7 +206,9 @@ def chat_json(
             last_http_status=None,
             model_deployment="mock",
         )
-        out = _override(system=system, user=user, agent=agent)
+        out = _bounded_call(
+            lambda _timeout: _override(system=system, user=user, agent=agent)
+        )
         return out if isinstance(out, dict) else {}
 
     from aurix.config import AZURE_LLM_TEMPERATURE
@@ -168,9 +224,16 @@ def chat_json(
         "temperature": float(AZURE_LLM_TEMPERATURE)
         if AZURE_LLM_TEMPERATURE is not None
         else 1,
-        "timeout": max(1.0, float(timeout_s)),
         "response_format": {"type": "json_object"},
     }
+
+    def _create(**call_kwargs: Any) -> Any:
+        return _bounded_call(
+            lambda timeout: client.chat.completions.create(
+                **call_kwargs, timeout=timeout
+            )
+        )
+
     resp = None
     retries = 0
     last_http_status = None
@@ -182,16 +245,18 @@ def chat_json(
     for effort in efforts or [None]:
         try:
             if effort:
-                resp = client.chat.completions.create(
+                resp = _create(
                     **kwargs,
                     max_completion_tokens=int(max_tokens),
                     reasoning_effort=effort,
                 )
             else:
-                resp = client.chat.completions.create(
+                resp = _create(
                     **kwargs, max_completion_tokens=int(max_tokens)
                 )
             break
+        except RequestDeadlineExceeded:
+            raise
         except TypeError:
             retries += 1
             logging.getLogger("aurix.llm").warning(
@@ -213,7 +278,9 @@ def chat_json(
             continue
     if resp is None:
         try:
-            resp = client.chat.completions.create(**kwargs, max_tokens=int(max_tokens))
+            resp = _create(**kwargs, max_tokens=int(max_tokens))
+        except RequestDeadlineExceeded:
+            raise
         except Exception as exc:
             retries += 1
             last_http_status = _http_status(exc)
@@ -224,7 +291,9 @@ def chat_json(
                 _retry_after(exc) or "unavailable",
             )
             try:
-                resp = client.chat.completions.create(**kwargs)
+                resp = _create(**kwargs)
+            except RequestDeadlineExceeded:
+                raise
             except Exception as final_exc:
                 last_http_status = _http_status(final_exc) or last_http_status
                 tr.record_llm(

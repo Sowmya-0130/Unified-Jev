@@ -40,12 +40,12 @@ def route_question(
     def _once() -> dict:
         from aurix.jev import jev_routing_decision
 
-        return jev_routing_decision(question, schema_summary)
+        return jev_routing_decision(question, schema_summary, timeout_s=timeout_s)
 
     result: dict | None = None
     for attempt in range(2):
         try:
-            result = run_with_timeout(_once, max(0.5, timeout_s))
+            result = run_with_timeout(_once, timeout_s)
             break
         except TimeoutError:
             tr.mark("route_timeout", attempt=attempt)

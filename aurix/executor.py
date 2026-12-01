@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeout
+from contextvars import copy_context
 from typing import Any, Callable, TypeVar
 
 T = TypeVar("T")
@@ -21,9 +22,10 @@ def submit(fn: Callable[..., T], *args: Any, **kwargs: Any) -> Future:
 
 def run_with_timeout(fn: Callable[..., T], timeout_s: float, *args: Any, **kwargs: Any) -> T:
     """Submit and wait up to timeout_s. On timeout: cancel if possible, abandon, raise TimeoutError."""
-    fut = _EXECUTOR.submit(fn, *args, **kwargs)
+    ctx = copy_context()
+    fut = _EXECUTOR.submit(lambda: ctx.run(fn, *args, **kwargs))
     try:
-        return fut.result(timeout=max(0.05, timeout_s))
+        return fut.result(timeout=max(0.001, timeout_s))
     except FuturesTimeout as exc:
         fut.cancel()
         raise TimeoutError(f"timed out after {timeout_s}s") from exc

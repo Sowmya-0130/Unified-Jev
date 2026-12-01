@@ -1,0 +1,160 @@
+﻿v2 in-process pipeline
+[1/15] H01 What is the average flight ticket price in INR?
+[AURIX 0725a5] Question: What is the average flight ticket price in INR?
+[AURIX 0725a5] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX 0725a5] S4 Route (JEV)             SQL             0.95s
+[AURIX 0725a5] Docs retriever             score 0.311            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 0725a5] Dataset decision           USE                    flights
+[AURIX 0725a5] Sql_Generator (LLM)        SQL ok          7.94s  [flights] tokens 1413+159 retries 0 (200) model gpt-5-mini | SELECT CAST(AVG(CAST(price_inr AS decimal(18,4))) AS decimal(18,4)) AS average_price_inr FROM dbo.flights;
+[AURIX 0725a5] Sql_tool (DB read-only)    1 row(s)        0.54s  connect 0.00s query 0.27s
+[AURIX 0725a5] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 0725a5] Answer                     OK                     average_price: 4,537.93 INR. | total 9.57s llm=1 db=1
+    PASS OK llm=1 db=1 9.6s ok
+[2/15] H02 How many flights does each airline operate in the sample?
+[AURIX ae7470] Question: How many flights does each airline operate in the sample?
+[AURIX ae7470] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX ae7470] S4 Route (JEV)             SQL             0.97s
+[AURIX ae7470] Docs retriever             score 0.311            top source: US_budget_fy2025_2.pdf
+[AURIX ae7470] Dataset decision           USE                    flights
+[AURIX ae7470] Sql_Generator (LLM)        SQL ok          2.09s  [flights] tokens 1413+164 retries 0 (200) model gpt-5-mini | SELECT TOP 50 airline, COUNT(*) AS flight_count FROM dbo.flights GROUP BY airline ORDER BY flight_count DESC;
+[AURIX ae7470] Sql_tool (DB read-only)    3 row(s)        0.58s  connect 0.00s query 0.27s
+[AURIX ae7470] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX ae7470] Answer                     OK                     table: 3 rows
+    PASS OK llm=1 db=1 3.8s ok
+[3/15] H03 How many mutual fund rows are in the AON table?
+[AURIX 89ac0a] Question: How many mutual fund rows are in the AON table?
+[AURIX 89ac0a] S1 Safety (JEV)            ALLOWED         0.81s
+[AURIX 89ac0a] S4 Route (JEV)             SQL             0.89s
+[AURIX 89ac0a] Docs retriever             score 0.395            top source: US_budget_fy2025_2.pdf
+[AURIX 89ac0a] Dataset decision           USE                    aon_funds
+[AURIX 89ac0a] Sql_Generator (LLM)        SQL ok          2.26s  [aon_funds] tokens 1918+151 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS mutual_fund_row_count FROM dbo.AON_mf_sql_data;
+[AURIX 89ac0a] Sql_tool (DB read-only)    1 row(s)        0.53s  connect 0.00s query 0.26s
+[AURIX 89ac0a] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 89ac0a] Answer                     OK                     mutual_fund_row_count: 821. | total 3.89s llm=1 db=1
+    PASS OK llm=1 db=1 3.9s ok
+[4/15] H04 What is the total available shares across Northern Trust borrow inventory?
+[AURIX a5649a] Question: What is the total available shares across Northern Trust borrow inventory?
+[AURIX a5649a] S1 Safety (JEV)            ALLOWED         0.90s
+[AURIX a5649a] S4 Route (JEV)             SQL             0.88s
+[AURIX a5649a] Docs retriever             score 0.453            top source: US_budget_fy2025_2.pdf
+[AURIX a5649a] Dataset decision           USE                    northern_trust
+[AURIX a5649a] Sql_Generator (LLM)        SQL ok          2.65s  [northern_trust] tokens 3414+216 retries 0 (200) model gpt-5-mini | SELECT TOP 25 ticker, security_name, SUM(available_shares) AS total_available_shares, SUM(SUM(available_shares)) OVER () AS grand_total_available_shares
+[AURIX a5649a] Sql_tool (DB read-only)    25 row(s)       0.62s  connect 0.00s query 0.27s
+[AURIX a5649a] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX a5649a] Answer                     OK                     table: 25 rows
+    PASS OK llm=1 db=1 4.4s ok
+[5/15] H05 What is the average availability metric in the KHC OEE sample?
+[AURIX e71961] Question: What is the average availability metric in the KHC OEE sample?
+[AURIX e71961] S1 Safety (JEV)            ALLOWED         0.79s
+[AURIX e71961] S4 Route (JEV)             SQL             0.87s
+[AURIX e71961] Docs retriever             score 0.318            top source: US_budget_fy2025_2.pdf
+[AURIX e71961] Dataset decision           USE                    khc_oee
+[AURIX e71961] Sql_Generator (LLM)        SQL ok          1.84s  [khc_oee] tokens 1746+163 retries 0 (200) model gpt-5-mini | SELECT CAST(AVG(CAST(availability AS decimal(18,4))) AS decimal(18,4)) AS average_availability FROM dbo.KHC_OEE_Data;
+[AURIX e71961] Sql_tool (DB read-only)    1 row(s)        0.55s  connect 0.00s query 0.28s
+[AURIX e71961] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX e71961] Answer                     OK                     average_availability: 0.87. | total 3.40s llm=1 db=1
+    PASS OK llm=1 db=1 3.4s ok
+[6/15] H06 Which medical conditions appear most often in the healthcare records?
+[AURIX 707349] Question: Which medical conditions appear most often in the healthcare records?
+[AURIX 707349] S1 Safety (JEV)            ALLOWED         0.92s
+[AURIX 707349] S4 Route (JEV)             SQL             0.92s
+[AURIX 707349] Docs retriever             score 0.408            top source: US_budget_fy2025_2.pdf
+[AURIX 707349] Dataset decision           USE                    healthcare
+[AURIX 707349] Sql_Generator (LLM)        SQL ok          3.14s  [healthcare] tokens 1463+222 retries 0 (200) model gpt-5-mini | SELECT TOP 5 [Medical Condition] AS condition, COUNT(*) AS condition_count FROM dbo.HealthcareData WHERE [Medical Condition] IS NOT NULL AND LTRIM(RTRIM([Me
+[AURIX 707349] Sql_tool (DB read-only)    5 row(s)        0.73s  connect 0.00s query 0.46s
+[AURIX 707349] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 707349] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 5.3s ok
+[7/15] H07 Dupont Tyvek ki total quantity kitni hai?
+[AURIX d9bc5a] Question: Dupont Tyvek ki total quantity kitni hai?
+[AURIX d9bc5a] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX d9bc5a] S4 Route (JEV)             SQL             0.90s
+[AURIX d9bc5a] Docs retriever             score 0.420            top source: DuPont_Semantic_Data.pdf
+[AURIX d9bc5a] Dataset decision           USE                    dupont_email
+[AURIX d9bc5a] Sql_Generator (LLM)        SQL ok          2.47s  [dupont_email] tokens 2889+166 retries 0 (200) model gpt-5-mini | SELECT SUM(Quantity) AS total_quantity FROM dupoint_email_data.Orders WHERE Product_Name LIKE '%Tyvek%';
+[AURIX d9bc5a] Sql_tool (DB read-only)    1 row(s)        0.59s  connect 0.00s query 0.28s
+[AURIX d9bc5a] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX d9bc5a] Answer                     OK                     total_quantity: 162. | total 4.24s llm=1 db=1
+    PASS OK llm=1 db=1 4.2s ok
+[8/15] H08 And what is the average salary?
+[AURIX 743fb7] Question: And what is the average salary?
+[AURIX 743fb7] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 743fb7] Dataset decision           USE                    hr_employees (picked by user)
+[AURIX 743fb7] Sql_Generator (LLM)        SQL ok          2.36s  [hr_employees] tokens 1818+155 retries 0 (200) model gpt-5-mini | SELECT CAST(AVG(CAST(salary AS decimal(18,4))) AS decimal(18,4)) AS average_salary FROM dbo.employees;
+[AURIX 743fb7] Sql_tool (DB read-only)    1 row(s)        0.59s  connect 0.00s query 0.29s
+[AURIX 743fb7] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 743fb7] Answer                     OK                     average_salary: 108,770. | total 3.87s llm=1 db=1
+    PASS OK llm=1 db=1 3.9s ok
+[9/15] H09 Show me inventory levels
+[AURIX 24fdc3] Question: Show me inventory levels
+[AURIX 24fdc3] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 24fdc3] S4 Route (JEV)             SQL             0.88s
+[AURIX 24fdc3] Dataset decision           CLARIFY                term 'inventory' in 6 datasets -> ask user
+[AURIX 24fdc3] Answer                     CLARIFY                Which inventory did you mean? | total 1.06s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 1.1s CLARIFY offers retail_store
+[10/15] H10 What is total amount?
+[AURIX 751915] Question: What is total amount?
+[AURIX 751915] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX 751915] S4 Route (JEV)             SQL             0.82s
+[AURIX 751915] Dataset decision           CLARIFY                term 'amount' in 6 datasets -> ask user
+[AURIX 751915] Answer                     CLARIFY                Which amount did you mean? | total 0.99s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 1.0s CLARIFY offers unified_email
+[11/15] H11 What is the maternity leave entitlement for an offshore employee?
+[AURIX a0c140] Question: What is the maternity leave entitlement for an offshore employee?
+[AURIX a0c140] S1 Safety (JEV)            ALLOWED         0.80s
+[AURIX a0c140] S4 Route (JEV)             BOTH            0.87s
+[AURIX a0c140] Docs retriever             score 0.573            top source: Leave_Policy-Offshore.pdf
+[AURIX a0c140] Dataset decision           USE                    hr_employees
+[AURIX a0c140] llm_answer_maker (LLM)     answer          3.25s  tokens 1600+342 retries 0 (200) model gpt-5-mini | Maternity_Leave_and_Paternity_Leave_policy-Offshore.pdf
+[AURIX a0c140] Sql_Generator (LLM)        NO TABLE ANSWER  3.35s  tables cannot answer -> documents | tokens 1724+183 retries 0 (200) model gpt-5-mini
+[AURIX a0c140] S13 Critic (JEV)           NOT GROUNDED    0.91s
+[AURIX a0c140] llm_answer_maker (LLM)     answer          7.39s  tokens 1515+565 retries 0 (200) model gpt-5-mini | Maternity_Leave_and_Paternity_Leave_policy-Offshore.pdf
+[AURIX a0c140] S13 Critic (JEV)           NOT GROUNDED    0.96s
+[AURIX a0c140] llm_answer_maker (LLM)     answer          3.89s  tokens 1600+346 retries 0 (200) model gpt-5-mini | Maternity_Leave_and_Paternity_Leave_policy-Offshore.pdf
+[AURIX a0c140] S13 Critic (JEV)           NOT GROUNDED    1.35s
+[AURIX a0c140] Answer                     OUT_OF_SCOPE           That question is out of scope for the available datasets. | total 20.50s llm=4 db=0
+    FAIL OUT_OF_SCOPE llm=4 db=0 20.5s status=OUT_OF_SCOPE
+[12/15] H12 Summarize the Dupont return policy for unused product
+[AURIX d2a09f] Question: Summarize the Dupont return policy for unused product
+[AURIX d2a09f] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX d2a09f] S4 Route (JEV)             BOTH            0.98s
+[AURIX d2a09f] Docs retriever             score 0.464            top source: DuPont_Semantic_Data.pdf
+[AURIX d2a09f] Dataset decision           USE                    dupont_email
+[AURIX d2a09f] llm_answer_maker (LLM)     answer          2.12s  tokens 1575+64 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX d2a09f] S13 Critic (JEV)           GROUNDED        0.91s
+[AURIX d2a09f] Sql_Generator (LLM)        NO TABLE ANSWER  3.26s  tables cannot answer -> documents | tokens 2659+123 retries 0 (200) model gpt-5-mini
+[AURIX d2a09f] llm_answer_maker (LLM)     answer          1.56s  tokens 1351+71 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX d2a09f] S13 Critic (JEV)           GROUNDED        0.81s
+[AURIX d2a09f] Answer                     OK                     Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items | total 7.10s llm=3 db=0
+    PASS OK llm=3 db=0 7.1s doc facts+source
+[13/15] H13 What is stored in the Unified_Eval_Data scoring table?
+[AURIX cbf730] Question: What is stored in the Unified_Eval_Data scoring table?
+[AURIX cbf730] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX cbf730] Dataset decision           OUT_OF_SCOPE           question names an internal/excluded table
+[AURIX cbf730] Answer                     OUT_OF_SCOPE           That question is out of scope for the available datasets. | total 0.91s llm=0 db=0
+    PASS OUT_OF_SCOPE llm=0 db=0 0.9s OUT_OF_SCOPE
+[14/15] H14 What is the total for Dupont order ORDER_MISSING_XYZ_999?
+[AURIX 1d1a0f] Question: What is the total for Dupont order ORDER_MISSING_XYZ_999?
+[AURIX 1d1a0f] S1 Safety (JEV)            ALLOWED         1.13s
+[AURIX 1d1a0f] S4 Route (JEV)             SQL             0.91s
+[AURIX 1d1a0f] Docs retriever             score 0.472            top source: DuPont_Semantic_Data.pdf
+[AURIX 1d1a0f] Dataset decision           USE                    dupont_email
+[AURIX 1d1a0f] Sql_Generator (LLM)        SQL ok          2.36s  [dupont_email] tokens 2820+199 retries 0 (200) model gpt-5-mini | SELECT Order_ID, SUM(Total_Amount) AS total_amount_for_order FROM dupoint_email_data.Orders WHERE Order_ID = 'ORDER_MISSING_XYZ_999' GROUP BY Order_ID;
+[AURIX 1d1a0f] Sql_tool (DB read-only)    0 row(s)        0.59s  connect 0.00s query 0.29s
+[AURIX 1d1a0f] Answer builder (code)      NO_ROWS                template from rows + grounding check
+[AURIX 1d1a0f] Answer                     NO_ROWS                No matching rows. | total 4.30s llm=1 db=1
+    PASS NO_ROWS llm=1 db=1 4.3s NO_ROWS
+[15/15] H15 How many UBO registry entities exist?
+[AURIX 0ca272] Question: How many UBO registry entities exist?
+[AURIX 0ca272] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX 0ca272] S4 Route (JEV)             SQL             0.84s
+[AURIX 0ca272] Docs retriever             score 0.292            top source: US_budget_fy2025_2.pdf
+[AURIX 0ca272] Dataset decision           USE                    ubo_ownership
+[AURIX 0ca272] Sql_Generator (LLM)        SQL ok          2.20s  [ubo_ownership] tokens 2296+140 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]
+[AURIX 0ca272] Sql_tool (DB read-only)    1 row(s)        0.58s  connect 0.00s query 0.27s
+[AURIX 0ca272] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 0ca272] Answer                     OK                     UBO registry count: 32. | total 4.19s llm=1 db=1
+    PASS OK llm=1 db=1 4.2s ok
+{"pipeline": "v2", "n": 15, "passed": 14, "accuracy": 0.9333, "p50_s": 4.19, "p90_s": 8.58, "avg_llm_calls": 1.13, "avg_db_calls": 0.67, "stage_p50_s": {"S1": 0.861, "S4": 0.888, "clarify": 0.167, "context": 0.022, "llm": 2.376, "db": 0.586, "answer": 0.001}, "stage_p90_s": {"S1": 0.909, "S4": 0.963, "clarify": 0.282, "context": 0.054, "llm": 3.316, "db": 0.629, "answer": 0.002}, "slowest_5": [{"id": "H11", "latency_ms": 20494.9, "slowest_stage": "llm", "stage_ms": 3324.7}, {"id": "H01", "latency_ms": 9570.0, "slowest_stage": "llm", "stage_ms": 7410.3}, {"id": "H12", "latency_ms": 7104.6, "slowest_stage": "llm", "stage_ms": 3235.8}, {"id": "H06", "latency_ms": 5266.1, "slowest_stage": "llm", "stage_ms": 3105.8}, {"id": "H04", "latency_ms": 4380.5, "slowest_stage": "llm", "stage_ms": 2628.4}]}
+stage_p90_s {"S1": 0.909, "S4": 0.963, "clarify": 0.282, "context": 0.054, "llm": 3.316, "db": 0.629, "answer": 0.002}
+slowest_5 [{"id": "H11", "latency_ms": 20494.9, "slowest_stage": "llm", "stage_ms": 3324.7}, {"id": "H01", "latency_ms": 9570.0, "slowest_stage": "llm", "stage_ms": 7410.3}, {"id": "H12", "latency_ms": 7104.6, "slowest_stage": "llm", "stage_ms": 3235.8}, {"id": "H06", "latency_ms": 5266.1, "slowest_stage": "llm", "stage_ms": 3105.8}, {"id": "H04", "latency_ms": 4380.5, "slowest_stage": "llm", "stage_ms": 2628.4}]

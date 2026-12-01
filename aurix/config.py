@@ -350,6 +350,7 @@ class Settings:
     docs_score_threshold: float
     docs_top_k: int
     docs_lex_weight: float
+    request_deadline_s: float
 
 
 def load_settings() -> Settings:
@@ -389,4 +390,5 @@ def load_settings() -> Settings:
         docs_score_threshold=_float("AURIX_DOCS_SCORE_THRESHOLD", thr) or thr,
         docs_top_k=_int("AURIX_DOCS_TOP_K", 8),
         docs_lex_weight=_float("AURIX_DOCS_LEX_WEIGHT", 0.2),
+        request_deadline_s=max(0.1, _float("AURIX_REQUEST_DEADLINE_S", 14.0)),
     )

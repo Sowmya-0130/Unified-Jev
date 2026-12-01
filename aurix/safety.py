@@ -32,8 +32,8 @@ def check_safety(question: str, *, timeout_s: float = 3.0) -> tuple[Status | Non
         from aurix.jev import jev_safety_check
 
         result = run_with_timeout(
-            lambda: jev_safety_check(question),
-            max(0.5, timeout_s),
+            lambda: jev_safety_check(question, timeout_s=timeout_s),
+            timeout_s,
         )
     except TimeoutError:
         tr.mark("safety_timeout")

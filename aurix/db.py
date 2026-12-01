@@ -28,6 +28,13 @@ from aurix.config import (
     azure_search_credential,
 )
 from aurix.trace import get_trace
+from aurix.executor import run_with_timeout
+from aurix.trace import (
+    RequestDeadlineExceeded,
+    record_deadline_hit,
+    remaining_request_s,
+    require_request_time,
+)
 
 _Override = None
 _LOCAL = threading.local()
@@ -39,7 +46,12 @@ _SEARCH_CLIENT: SearchClient | None = None
 _LOG = logging.getLogger("aurix.db")
 
 
-def _build_odbc_str(*, read_only_intent: bool = False) -> str:
+def _build_odbc_str(
+    *, read_only_intent: bool = False, timeout_s: float | None = None
+) -> str:
+    connect_timeout = AZURE_SQL_CONNECTION_TIMEOUT
+    if timeout_s is not None:
+        connect_timeout = max(1, min(connect_timeout, int(timeout_s)))
     parts = [
         f"DRIVER={{{AZURE_SQL_DRIVER}}};",
         f"SERVER={AZURE_SQL_SERVER};",
@@ -48,7 +60,7 @@ def _build_odbc_str(*, read_only_intent: bool = False) -> str:
         f"PWD={AZURE_SQL_PASSWORD};",
         f"Encrypt={'yes' if AZURE_SQL_ENCRYPT else 'no'};",
         f"TrustServerCertificate={'yes' if AZURE_SQL_TRUST_SERVER_CERTIFICATE else 'no'};",
-        f"Connection Timeout={AZURE_SQL_CONNECTION_TIMEOUT};",
+        f"Connection Timeout={connect_timeout};",
     ]
     if AZURE_SQL_MARS_CONNECTION:
         parts.append("MARS_Connection=Yes;")
@@ -57,13 +69,19 @@ def _build_odbc_str(*, read_only_intent: bool = False) -> str:
     return "".join(parts)
 
 
-def _pyodbc_connect(*, read_only_intent: bool = False, attempts: int = 1):
+def _pyodbc_connect(
+    *, read_only_intent: bool = False, attempts: int = 1,
+    timeout_s: float | None = None,
+):
     last_error: Exception | None = None
     for attempt in range(max(1, attempts)):
         try:
             with _ODBC_LOCK:
                 conn = pyodbc.connect(
-                    _build_odbc_str(read_only_intent=read_only_intent),
+                    _build_odbc_str(
+                        read_only_intent=read_only_intent,
+                        timeout_s=timeout_s,
+                    ),
                     autocommit=False,
                 )
                 conn.autocommit = False
@@ -183,8 +201,8 @@ def set_execute_override(fn) -> None:
     _Override = fn
 
 
-def _new_conn():
-    conn = _pyodbc_connect(read_only_intent=True)
+def _new_conn(timeout_s: float | None = None):
+    conn = _pyodbc_connect(read_only_intent=True, timeout_s=timeout_s)
     try:
         conn.timeout = 25
     except Exception:  # noqa: BLE001
@@ -194,12 +212,12 @@ def _new_conn():
     return conn
 
 
-def _thread_conn():
+def _thread_conn(timeout_s: float | None = None):
     """Reuse one live connection per thread (no per-query connect/ping)."""
     conn = getattr(_LOCAL, "conn", None)
     if conn is not None:
         return conn
-    conn = _new_conn()
+    conn = _new_conn(timeout_s=timeout_s)
     _LOCAL.conn = conn
     return conn
 
@@ -224,7 +242,16 @@ def warm_db_pool() -> None:
     if _WARMED or _Override is not None:
         return
     try:
-        conn = _thread_conn()
+        request_remaining = require_request_time("database warmup")
+        budget = min(
+            SQL_QUERY_TIMEOUT_S,
+            request_remaining if request_remaining is not None else SQL_QUERY_TIMEOUT_S,
+        )
+        conn = _thread_conn(timeout_s=budget)
+        try:
+            conn.timeout = int(max(1.0, budget))
+        except Exception:  # noqa: BLE001
+            pass
         cur = conn.cursor()
         cur.execute("SELECT 1 AS warm")
         cur.fetchall()
@@ -287,10 +314,31 @@ def execute_readonly(sql: str, *, timeout_s: float = 25.0) -> list[dict[str, Any
 
     assert_readonly_sql(sql)
     tr = get_trace()
+    request_remaining = require_request_time("SQL query")
+    budget = max(0.001, float(timeout_s))
+    if request_remaining is not None:
+        budget = min(budget, request_remaining)
+    deadline = time.perf_counter() + budget
+    active_cursor: list[Any] = []
+    cursor_lock = threading.Lock()
     tr.stage_begin("db")
     tr.record_db()
-    try:
+
+    def _execute() -> list[dict[str, Any]]:
+        def _remaining() -> float:
+            left = deadline - time.perf_counter()
+            request_left = remaining_request_s()
+            if request_left is not None:
+                if request_left <= 0:
+                    record_deadline_hit("SQL query")
+                    raise RequestDeadlineExceeded("request deadline exceeded before SQL query")
+                left = min(left, request_left)
+            if left <= 0:
+                raise TimeoutError(f"SQL query exceeded timeout ({budget}s)")
+            return left
+
         if _Override is not None:
+            _remaining()
             query_t0 = time.perf_counter()
             rows = list(_Override(sql))
             tr.mark(
@@ -303,20 +351,23 @@ def execute_readonly(sql: str, *, timeout_s: float = 25.0) -> list[dict[str, Any
 
         last_err: Exception | None = None
         for attempt in range(3):
+            remaining = _remaining()
             try:
                 connect_t0 = time.perf_counter()
                 is_new_connection = getattr(_LOCAL, "conn", None) is None
-                conn = _thread_conn()
+                conn = _thread_conn(timeout_s=remaining)
                 connect_ms = (
                     (time.perf_counter() - connect_t0) * 1000
                     if is_new_connection
                     else 0.0
                 )
                 try:
-                    conn.timeout = int(max(1.0, timeout_s))
+                    conn.timeout = int(max(1.0, remaining))
                 except Exception:  # noqa: BLE001
                     pass
                 cur = conn.cursor()
+                with cursor_lock:
+                    active_cursor.append(cur)
                 query_t0 = time.perf_counter()
                 try:
                     cur.execute(sql)
@@ -324,6 +375,9 @@ def execute_readonly(sql: str, *, timeout_s: float = 25.0) -> list[dict[str, Any
                     rows = cur.fetchall()
                     query_ms = (time.perf_counter() - query_t0) * 1000
                 finally:
+                    with cursor_lock:
+                        if cur in active_cursor:
+                            active_cursor.remove(cur)
                     try:
                         cur.close()
                     except Exception:  # noqa: BLE001
@@ -339,6 +393,8 @@ def execute_readonly(sql: str, *, timeout_s: float = 25.0) -> list[dict[str, Any
                     rows=len(rows),
                 )
                 return [dict(zip(cols, row)) for row in rows]
+            except RequestDeadlineExceeded:
+                raise
             except Exception as exc:  # noqa: BLE001
                 last_err = exc
                 _reset_thread_conn()
@@ -346,8 +402,20 @@ def execute_readonly(sql: str, *, timeout_s: float = 25.0) -> list[dict[str, Any
                     break
                 if attempt + 1 >= max(1, max_retries_for_exception(exc) + 1):
                     break
-                time.sleep(0.1 * (attempt + 1))
+                time.sleep(min(0.1 * (attempt + 1), _remaining()))
         assert last_err is not None
         raise last_err
+
+    try:
+        return run_with_timeout(_execute, budget)
+    except TimeoutError:
+        with cursor_lock:
+            cur = active_cursor[0] if active_cursor else None
+        if cur is not None:
+            try:
+                cur.cancel()
+            except Exception as exc:  # noqa: BLE001
+                _LOG.warning("Failed to cancel timed-out SQL query (%s).", type(exc).__name__)
+        raise
     finally:
         tr.stage_end("db")
