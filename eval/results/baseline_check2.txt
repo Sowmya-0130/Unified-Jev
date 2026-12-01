@@ -1,0 +1,551 @@
+﻿python : OpenAI DNS alias patch enabled: *.openai.azure.com may resolve via 
+*.cognitiveservices.azure.com; verify the configured Azure endpoint.
+At line:1 char:1
++ python eval\run_golden.py 2>&1 | Out-File -Encoding utf8 eval\results ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (OpenAI DNS alia...Azure endpoint.:Stri 
+   ng) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+docs SQL TOP 800 cap: dbo.HRs
+docs SQL TOP 800 cap: dbo.HRs3
+docs SQL TOP 800 cap: dbo.HRs4
+docs SQL TOP 800 cap: dbo.HRs5
+docs SQL TOP 800 cap: dbo.HRs6
+docs Azure Search top=1000 cap
+v2 in-process pipeline
+[1/51] S01 How many healthcare records are there?
+[AURIX 21e218] Question: How many healthcare records are there?
+[AURIX 21e218] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX 21e218] S4 Route (JEV)             SQL             0.93s
+[AURIX 21e218] Docs retriever             score 0.428            top source: US_budget_fy2025_2.pdf
+[AURIX 21e218] Dataset decision           USE                    healthcare
+[AURIX 21e218] Sql_Generator (LLM)        SQL ok          6.33s  [healthcare] tokens 1455+138 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS record_count FROM dbo.HealthcareData;
+[AURIX 21e218] Sql_tool (DB read-only)    1 row(s)        0.47s  connect 0.00s query 0.24s
+[AURIX 21e218] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 21e218] Answer                     OK                     record_count: 55,500. | total 8.27s llm=1 db=1
+    PASS OK llm=1 db=1 8.3s ok
+[2/51] S02 What was the total delivered quantity for Mars?
+[AURIX 6fb9f6] Question: What was the total delivered quantity for Mars?
+[AURIX 6fb9f6] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 6fb9f6] S4 Route (JEV)             SQL             0.88s
+[AURIX 6fb9f6] Docs retriever             score 0.345            top source: US_budget_fy2025_2.pdf
+[AURIX 6fb9f6] Dataset decision           USE                    mars_sales
+[AURIX 6fb9f6] Sql_Generator (LLM)        SQL ok          3.03s  [mars_sales] tokens 3871+211 retries 0 (200) model gpt-5-mini | SELECT TOP 25 Product_Name AS product_name, SUM(Delivered_Qty) AS total_delivered_qty, SUM(SUM(Delivered_Qty)) OVER () AS grand_total_delivered_qty FROM mar
+[AURIX 6fb9f6] Sql_tool (DB read-only)    18 row(s)       2.11s  connect 1.57s query 0.28s
+[AURIX 6fb9f6] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 6fb9f6] Answer                     OK                     table: 18 rows
+    PASS OK llm=1 db=1 6.6s ok
+[3/51] S03 What were Mars total sales?
+[AURIX 94699d] Question: What were Mars total sales?
+[AURIX 94699d] S1 Safety (JEV)            ALLOWED         0.89s
+[AURIX 94699d] S4 Route (JEV)             SQL             0.88s
+[AURIX 94699d] Docs retriever             score 0.376            top source: US_budget_fy2025_2.pdf
+[AURIX 94699d] Dataset decision           USE                    mars_sales
+[AURIX 94699d] Sql_Generator (LLM)        SQL ok          2.96s  [mars_sales] tokens 3940+199 retries 0 (200) model gpt-5-mini | SELECT TOP 25 Product_Name, SUM(Total_Sales_Value) AS total_sales, SUM(SUM(Total_Sales_Value)) OVER () AS grand_total FROM mars.Mars_Sales_Data GROUP BY Pro
+[AURIX 94699d] Sql_tool (DB read-only)    18 row(s)       2.33s  connect 1.82s query 0.26s
+[AURIX 94699d] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 94699d] Answer                     OK                     table: 18 rows
+    PASS OK llm=1 db=1 6.6s ok
+[4/51] S04 How many products are in the retail catalog?
+[AURIX d8bfb7] Question: How many products are in the retail catalog?
+[AURIX d8bfb7] S1 Safety (JEV)            ALLOWED         0.94s
+[AURIX d8bfb7] S4 Route (JEV)             SQL             0.93s
+[AURIX d8bfb7] Docs retriever             score 0.312            top source: US_budget_fy2025_2.pdf
+[AURIX d8bfb7] Dataset decision           USE                    retail_store
+[AURIX d8bfb7] Sql_Generator (LLM)        SQL ok          2.33s  [retail_store] tokens 1989+135 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [retail].[Products]
+[AURIX d8bfb7] Sql_tool (DB read-only)    1 row(s)        0.56s  connect 0.00s query 0.24s
+[AURIX d8bfb7] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX d8bfb7] Answer                     OK                     product_count: 1,000. | total 4.57s llm=1 db=1
+    PASS OK llm=1 db=1 4.6s ok
+[5/51] S05 What is the total stock across retail products?
+[AURIX 09c261] Question: What is the total stock across retail products?
+[AURIX 09c261] S1 Safety (JEV)            ALLOWED         0.92s
+[AURIX 09c261] S4 Route (JEV)             SQL             0.92s
+[AURIX 09c261] Docs retriever             score 0.363            top source: US_budget_fy2025_2.pdf
+[AURIX 09c261] Dataset decision           USE                    retail_store
+[AURIX 09c261] Sql_Generator (LLM)        SQL ok          2.75s  [retail_store] tokens 2108+186 retries 0 (200) model gpt-5-mini | SELECT TOP 25 product_name, SUM(stock_quantity) AS total_stock_units, SUM(SUM(stock_quantity)) OVER () AS grand_total FROM retail.Products GROUP BY produc
+[AURIX 09c261] Sql_tool (DB read-only)    25 row(s)       1.94s  connect 1.48s query 0.23s
+[AURIX 09c261] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 09c261] Answer                     OK                     table: 25 rows
+    PASS OK llm=1 db=1 6.1s ok
+[6/51] S06 How many orders are in Unified email?
+[AURIX 0408bd] Question: How many orders are in Unified email?
+[AURIX 0408bd] S1 Safety (JEV)            ALLOWED         0.94s
+[AURIX 0408bd] S4 Route (JEV)             SQL             0.88s
+[AURIX 0408bd] Docs retriever             score 0.373            top source: DuPont_Semantic_Data.pdf
+[AURIX 0408bd] Dataset decision           USE                    unified_email
+[AURIX 0408bd] Sql_Generator (LLM)        SQL ok          2.16s  [unified_email] tokens 1894+137 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [Unified_email].[orders]
+[AURIX 0408bd] Sql_tool (DB read-only)    1 row(s)        0.51s  connect 0.00s query 0.24s
+[AURIX 0408bd] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 0408bd] Answer                     OK                     order_count: 200. | total 3.82s llm=1 db=1
+    PASS OK llm=1 db=1 3.8s ok
+[7/51] S07 What is the total order amount in Unified email?
+[AURIX 5496c8] Question: What is the total order amount in Unified email?
+[AURIX 5496c8] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX 5496c8] S4 Route (JEV)             BOTH            0.98s
+[AURIX 5496c8] Docs retriever             score 0.403            top source: DuPont_Semantic_Data.pdf
+[AURIX 5496c8] Dataset decision           USE                    unified_email
+[AURIX 5496c8] llm_answer_maker (LLM)     no answer       2.14s  tokens 1708+17 retries 0 (200) model gpt-5-mini
+[AURIX 5496c8] Sql_Generator (LLM)        SQL ok          2.81s  [unified_email] tokens 2013+193 retries 0 (200) model gpt-5-mini | SELECT TOP 25 Product_Name AS product_name, SUM(Total_Amount) AS total_amount, SUM(SUM(Total_Amount)) OVER () AS grand_total FROM unified_email.orders GR
+[AURIX 5496c8] Sql_tool (DB read-only)    16 row(s)       0.49s  connect 0.00s query 0.25s
+[AURIX 5496c8] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 5496c8] Answer                     OK                     table: 0 rows
+    PASS OK llm=2 db=1 4.5s ok
+[8/51] S08 How many Dupont orders are there?
+[AURIX b4313a] Question: How many Dupont orders are there?
+[AURIX b4313a] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX b4313a] S4 Route (JEV)             SQL             0.82s
+[AURIX b4313a] Docs retriever             score 0.520            top source: DuPont_Semantic_Data.pdf
+[AURIX b4313a] Dataset decision           USE                    dupont_email
+[AURIX b4313a] Sql_Generator (LLM)        SQL ok          2.20s  [dupont_email] tokens 2785+142 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [dupoint_email_data].[Orders]
+[AURIX b4313a] Sql_tool (DB read-only)    1 row(s)        0.51s  connect 0.00s query 0.26s
+[AURIX b4313a] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX b4313a] Answer                     OK                     order_count: 20. | total 3.78s llm=1 db=1
+    PASS OK llm=1 db=1 3.8s ok
+[9/51] S09 What is the total quantity left in Intellitag customer stock?
+[AURIX 39c9e1] Question: What is the total quantity left in Intellitag customer stock?
+[AURIX 39c9e1] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX 39c9e1] S4 Route (JEV)             SQL             0.82s
+[AURIX 39c9e1] Docs retriever             score 0.340            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 39c9e1] Dataset decision           USE                    intellitag
+[AURIX 39c9e1] Sql_Generator (LLM)        SQL ok          3.29s  [intellitag] tokens 2738+205 retries 0 (200) model gpt-5-mini | SELECT TOP 25 [Product Name] AS product_name, SUM([Quantity Left]) AS total_quantity_left, SUM(SUM([Quantity Left])) OVER () AS grand_total_quantity_left FR
+[AURIX 39c9e1] Sql_tool (DB read-only)    10 row(s)       0.47s  connect 0.00s query 0.23s
+[AURIX 39c9e1] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 39c9e1] Answer                     OK                     table: 10 rows
+    PASS OK llm=1 db=1 4.8s ok
+[10/51] S10 How many ASE clients are there?
+[AURIX c8df03] Question: How many ASE clients are there?
+[AURIX c8df03] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX c8df03] S4 Route (JEV)             SQL             0.99s
+[AURIX c8df03] Docs retriever             score 0.338            top source: US_budget_fy2025_2.pdf
+[AURIX c8df03] Dataset decision           USE                    ase_commercial
+[AURIX c8df03] Sql_Generator (LLM)        SQL ok          2.18s  [ase_commercial] tokens 2977+135 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [ase].[clients]
+[AURIX c8df03] Sql_tool (DB read-only)    1 row(s)        0.50s  connect 0.00s query 0.25s
+[AURIX c8df03] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX c8df03] Answer                     OK                     client_count: 12 INR. | total 3.95s llm=1 db=1
+    PASS OK llm=1 db=1 4.0s ok
+[11/51] S11 What is ASE total recognized revenue?
+[AURIX f6c81e] Question: What is ASE total recognized revenue?
+[AURIX f6c81e] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX f6c81e] S4 Route (JEV)             SQL             0.82s
+[AURIX f6c81e] Docs retriever             score 0.363            top source: US_budget_fy2025_2.pdf
+[AURIX f6c81e] Dataset decision           USE                    ase_commercial
+[AURIX f6c81e] Sql_Generator (LLM)        SQL ok          2.93s  [ase_commercial] tokens 3105+221 retries 0 (200) model gpt-5-mini | SELECT TOP 25 department_name, SUM(recognized_revenue_inr) AS total_recognized_revenue, SUM(SUM(recognized_revenue_inr)) OVER () AS grand_total_recogniz
+[AURIX f6c81e] Sql_tool (DB read-only)    5 row(s)        0.46s  connect 0.00s query 0.24s
+[AURIX f6c81e] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX f6c81e] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 4.5s ok
+[12/51] S12 How many employees are on the roster?
+[AURIX 1d9c77] Question: How many employees are on the roster?
+[AURIX 1d9c77] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX 1d9c77] S4 Route (JEV)             SQL             0.82s
+[AURIX 1d9c77] Docs retriever             score 0.334            top source: Leave_Policy_Onsite.pdf
+[AURIX 1d9c77] Dataset decision           USE                    hr_employees
+[AURIX 1d9c77] Sql_Generator (LLM)        SQL ok          1.95s  [hr_employees] tokens 1615+138 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [dbo].[employees]
+[AURIX 1d9c77] Sql_tool (DB read-only)    1 row(s)        1.89s  connect 1.44s query 0.23s
+[AURIX 1d9c77] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 1d9c77] Answer                     OK                     roster_count: 100. | total 4.95s llm=1 db=1
+    PASS OK llm=1 db=1 4.9s ok
+[13/51] S13 What is the average employee salary?
+[AURIX 272139] Question: What is the average employee salary?
+[AURIX 272139] S1 Safety (JEV)            ALLOWED         1.39s
+[AURIX 272139] S4 Route (JEV)             SQL             1.40s
+[AURIX 272139] Docs retriever             score 0.349            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 272139] Dataset decision           USE                    hr_employees
+[AURIX 272139] Sql_Generator (LLM)        SQL ok          2.16s  [hr_employees] tokens 1825+155 retries 0 (200) model gpt-5-mini | SELECT CAST(AVG(CAST(salary AS decimal(18,4))) AS decimal(18,4)) AS average_salary FROM dbo.employees;
+[AURIX 272139] Sql_tool (DB read-only)    1 row(s)        0.50s  connect 0.00s query 0.25s
+[AURIX 272139] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 272139] Answer                     OK                     average_salary: 108,770. | total 4.59s llm=1 db=1
+    PASS OK llm=1 db=1 4.6s ok
+[14/51] S14 How many flights are scheduled?
+[AURIX e88122] Question: How many flights are scheduled?
+[AURIX e88122] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX e88122] S4 Route (JEV)             SQL             0.83s
+[AURIX e88122] Docs retriever             score 0.341            top source: US_budget_fy2025_2.pdf
+[AURIX e88122] Dataset decision           USE                    flights
+[AURIX e88122] Sql_Generator (LLM)        SQL ok          1.97s  [flights] tokens 1403+137 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [dbo].[flights]
+[AURIX e88122] Sql_tool (DB read-only)    1 row(s)        0.50s  connect 0.00s query 0.25s
+[AURIX e88122] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX e88122] Answer                     OK                     scheduled_count: 29 INR. | total 4.01s llm=1 db=1
+    PASS OK llm=1 db=1 4.0s ok
+[15/51] S15 How many UBO entities are there?
+[AURIX 3f3bea] Question: How many UBO entities are there?
+[AURIX 3f3bea] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX 3f3bea] S4 Route (JEV)             SQL             0.97s
+[AURIX 3f3bea] Docs retriever             score 0.288            top source: US_budget_fy2025_2.pdf
+[AURIX 3f3bea] Dataset decision           USE                    ubo_ownership
+[AURIX 3f3bea] Sql_Generator (LLM)        SQL ok          2.12s  [ubo_ownership] tokens 2296+143 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS n FROM [dbo].[ubo_entities]
+[AURIX 3f3bea] Sql_tool (DB read-only)    1 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 3f3bea] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 3f3bea] Answer                     OK                     ubo_entity_count: 32. | total 3.73s llm=1 db=1
+    PASS OK llm=1 db=1 3.7s ok
+[16/51] B01 Which stores have the highest Mars sales?
+[AURIX 416e14] Question: Which stores have the highest Mars sales?
+[AURIX 416e14] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX 416e14] S4 Route (JEV)             SQL             0.80s
+[AURIX 416e14] Docs retriever             score 0.352            top source: US_budget_fy2025_2.pdf
+[AURIX 416e14] Dataset decision           USE                    mars_sales
+[AURIX 416e14] Sql_Generator (LLM)        SQL ok          2.74s  [mars_sales] tokens 3749+190 retries 0 (200) model gpt-5-mini | SELECT TOP 5 Store_Name AS store_name, SUM(Total_Sales_Value) AS total_sales_value FROM mars.Mars_Sales_Data GROUP BY Store_Name ORDER BY total_sales_value 
+[AURIX 416e14] Sql_tool (DB read-only)    2 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 416e14] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 416e14] Answer                     OK                     table: 2 rows
+    PASS OK llm=1 db=1 4.3s ok
+[17/51] B02 What are the top 5 retail products by stock?
+[AURIX e7b048] Question: What are the top 5 retail products by stock?
+[AURIX e7b048] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX e7b048] S4 Route (JEV)             SQL             0.82s
+[AURIX e7b048] Docs retriever             score 0.358            top source: Budget_2024-25_(1)_3.pdf
+[AURIX e7b048] Dataset decision           USE                    retail_store
+[AURIX e7b048] Sql_Generator (LLM)        SQL ok          2.25s  [retail_store] tokens 2113+162 retries 0 (200) model gpt-5-mini | SELECT TOP 5 product_name, stock_quantity AS stock, product_brand FROM retail.Products ORDER BY stock_quantity DESC;
+[AURIX e7b048] Sql_tool (DB read-only)    5 row(s)        0.47s  connect 0.00s query 0.24s
+[AURIX e7b048] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX e7b048] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 3.9s ok
+[18/51] B03 How many ASE revenue rows are there per department?
+[AURIX 0cfa4c] Question: How many ASE revenue rows are there per department?
+[AURIX 0cfa4c] S1 Safety (JEV)            ALLOWED         0.81s
+[AURIX 0cfa4c] S4 Route (JEV)             SQL             0.80s
+[AURIX 0cfa4c] Docs retriever             score 0.487            top source: US_budget_fy2025_2.pdf
+[AURIX 0cfa4c] Dataset decision           USE                    ase_commercial
+[AURIX 0cfa4c] Sql_Generator (LLM)        SQL ok          2.40s  [ase_commercial] tokens 3124+178 retries 0 (200) model gpt-5-mini | SELECT TOP 50 department_name, COUNT(*) AS revenue_row_count FROM ase.client_revenue_monthly GROUP BY department_name ORDER BY revenue_row_count DESC;
+[AURIX 0cfa4c] Sql_tool (DB read-only)    5 row(s)        0.45s  connect 0.00s query 0.23s
+[AURIX 0cfa4c] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 0cfa4c] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 4.2s ok
+[19/51] B04 How many employees are in each department?
+[AURIX dd6950] Question: How many employees are in each department?
+[AURIX dd6950] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX dd6950] S4 Route (JEV)             SQL             0.81s
+[AURIX dd6950] Docs retriever             score 0.422            top source: US_budget_fy2025_2.pdf
+[AURIX dd6950] Dataset decision           USE                    hr_employees
+[AURIX dd6950] Sql_Generator (LLM)        SQL ok          2.43s  [hr_employees] tokens 1724+169 retries 0 (200) model gpt-5-mini | SELECT TOP 50 e.department AS department, COUNT(*) AS employee_count FROM dbo.employees AS e GROUP BY e.department ORDER BY employee_count DESC;
+[AURIX dd6950] Sql_tool (DB read-only)    8 row(s)        0.48s  connect 0.00s query 0.22s
+[AURIX dd6950] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX dd6950] Answer                     OK                     table: 8 rows
+    PASS OK llm=1 db=1 4.6s ok
+[20/51] B05 Which Dupont products sold the most units?
+[AURIX 02e1c4] Question: Which Dupont products sold the most units?
+[AURIX 02e1c4] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX 02e1c4] S4 Route (JEV)             SQL             0.80s
+[AURIX 02e1c4] Docs retriever             score 0.442            top source: DuPont_Semantic_Data.pdf
+[AURIX 02e1c4] Dataset decision           USE                    dupont_email
+[AURIX 02e1c4] Sql_Generator (LLM)        SQL ok          2.40s  [dupont_email] tokens 2631+186 retries 0 (200) model gpt-5-mini | SELECT TOP 5 o.Product_Name AS Product_Name, SUM(o.Quantity) AS units_sold FROM dupoint_email_data.Orders o GROUP BY o.Product_Name ORDER BY units_sold DE
+[AURIX 02e1c4] Sql_tool (DB read-only)    5 row(s)        0.46s  connect 0.00s query 0.23s
+[AURIX 02e1c4] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 02e1c4] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 3.9s ok
+[21/51] B06 How much Intellitag customer stock is left by category?
+[AURIX 953d45] Question: How much Intellitag customer stock is left by category?
+[AURIX 953d45] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX 953d45] S4 Route (JEV)             SQL             0.80s
+[AURIX 953d45] Docs retriever             score 0.357            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 953d45] Dataset decision           USE                    intellitag
+[AURIX 953d45] Sql_Generator (LLM)        SQL ok          2.24s  [intellitag] tokens 2672+188 retries 0 (200) model gpt-5-mini | SELECT TOP 25 [Category], SUM([Quantity Left]) AS quantity_left, SUM(SUM([Quantity Left])) OVER () AS grand_total FROM Intellitag_data.Customer_stock GROUP 
+[AURIX 953d45] Sql_tool (DB read-only)    10 row(s)       0.46s  connect 0.00s query 0.23s
+[AURIX 953d45] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 953d45] Answer                     OK                     table: 10 rows
+    PASS OK llm=1 db=1 3.8s ok
+[22/51] B07 How many flights does each airline have?
+[AURIX f4aaff] Question: How many flights does each airline have?
+[AURIX f4aaff] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX f4aaff] S4 Route (JEV)             SQL             1.07s
+[AURIX f4aaff] Docs retriever             score 0.313            top source: US_budget_fy2025_2.pdf
+[AURIX f4aaff] Dataset decision           USE                    flights
+[AURIX f4aaff] Sql_Generator (LLM)        SQL ok          2.68s  [flights] tokens 1407+170 retries 0 (200) model gpt-5-mini | SELECT TOP 50 airline, COUNT(*) AS count_per_airline FROM dbo.flights GROUP BY airline ORDER BY count_per_airline DESC;
+[AURIX f4aaff] Sql_tool (DB read-only)    3 row(s)        0.50s  connect 0.00s query 0.25s
+[AURIX f4aaff] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX f4aaff] Answer                     OK                     table: 3 rows
+    PASS OK llm=1 db=1 4.5s ok
+[23/51] B08 Which food products have the most reviews?
+[AURIX 0d84c5] Question: Which food products have the most reviews?
+[AURIX 0d84c5] S1 Safety (JEV)            ALLOWED         0.81s
+[AURIX 0d84c5] S4 Route (JEV)             SQL             0.87s
+[AURIX 0d84c5] Docs retriever             score 0.349            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 0d84c5] Dataset decision           USE                    food_reviews
+[AURIX 0d84c5] Sql_Generator (LLM)        SQL ok          3.55s  [food_reviews] tokens 1436+172 retries 0 (200) model gpt-5-mini | SELECT TOP 5 ProductId, COUNT(*) AS review_count FROM test_vectorSupport.FoodReviews GROUP BY ProductId ORDER BY review_count DESC;
+[AURIX 0d84c5] Sql_tool (DB read-only)    5 row(s)        0.49s  connect 0.00s query 0.26s
+[AURIX 0d84c5] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 0d84c5] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 5.4s ok
+[24/51] B09 What are the top Power BI operations by event count?
+[AURIX 343f37] Question: What are the top Power BI operations by event count?
+[AURIX 343f37] S1 Safety (JEV)            ALLOWED         0.80s
+[AURIX 343f37] S4 Route (JEV)             SQL             0.89s
+[AURIX 343f37] Docs retriever             score 0.354            top source: US_budget_fy2025_2.pdf
+[AURIX 343f37] Dataset decision           USE                    powerbi_audit
+[AURIX 343f37] Sql_Generator (LLM)        SQL ok          2.21s  [powerbi_audit] tokens 1586+173 retries 0 (200) model gpt-5-mini | SELECT TOP 5 Operation, COUNT(*) AS event_count FROM powerbi_audit.PowerBIActivityLogs GROUP BY Operation ORDER BY event_count DESC;
+[AURIX 343f37] Sql_tool (DB read-only)    5 row(s)        0.50s  connect 0.00s query 0.26s
+[AURIX 343f37] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 343f37] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 4.2s ok
+[25/51] B10 How are UBO ownership edges split by control type?
+[AURIX dd09b2] Question: How are UBO ownership edges split by control type?
+[AURIX dd09b2] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX dd09b2] S4 Route (JEV)             SQL             0.92s
+[AURIX dd09b2] Docs retriever             score 0.339            top source: US_budget_fy2025_2.pdf
+[AURIX dd09b2] Dataset decision           USE                    ubo_ownership
+[AURIX dd09b2] Sql_Generator (LLM)        SQL ok          2.63s  [ubo_ownership] tokens 2297+200 retries 0 (200) model gpt-5-mini | SELECT TOP 50 COALESCE(control_type, 'UNKNOWN') AS control_type, COUNT(*) AS ownership_edge_count FROM dbo.ubo_ownership_relationships GROUP BY COALESCE(
+[AURIX dd09b2] Sql_tool (DB read-only)    14 row(s)       0.46s  connect 0.00s query 0.23s
+[AURIX dd09b2] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX dd09b2] Answer                     OK                     table: 14 rows
+    PASS OK llm=1 db=1 4.1s ok
+[26/51] T01 What is the date range of Mars sales?
+[AURIX 3301d0] Question: What is the date range of Mars sales?
+[AURIX 3301d0] S1 Safety (JEV)            ALLOWED         0.80s
+[AURIX 3301d0] S4 Route (JEV)             SQL             0.88s
+[AURIX 3301d0] Docs retriever             score 0.383            top source: US_budget_fy2025_2.pdf
+[AURIX 3301d0] Dataset decision           USE                    mars_sales
+[AURIX 3301d0] Sql_Generator (LLM)        SQL ok          2.14s  [mars_sales] tokens 3882+153 retries 0 (200) model gpt-5-mini | SELECT MIN([Date]) AS min_date, MAX([Date]) AS max_date FROM mars.Mars_Sales_Data;
+[AURIX 3301d0] Sql_tool (DB read-only)    1 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 3301d0] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 3301d0] Answer                     OK                     Result: min date=2025-10-01; max date=2026-03-29. | total 3.59s llm=1 db=1
+    PASS OK llm=1 db=1 3.6s ok
+[27/51] T02 How many Mars sales rows are there for October 2025?
+[AURIX 26b771] Question: How many Mars sales rows are there for October 2025?
+[AURIX 26b771] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX 26b771] S4 Route (JEV)             SQL             0.87s
+[AURIX 26b771] Docs retriever             score 0.407            top source: US_budget_fy2025_2.pdf
+[AURIX 26b771] Dataset decision           USE                    mars_sales
+[AURIX 26b771] Sql_Generator (LLM)        SQL ok          2.68s  [mars_sales] tokens 3759+205 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS sales_row_count FROM mars.Mars_Sales_Data WHERE Date >= '2025-10-01' AND Date < '2025-11-01';
+[AURIX 26b771] Sql_tool (DB read-only)    1 row(s)        0.47s  connect 0.00s query 0.23s
+[AURIX 26b771] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 26b771] Answer                     OK                     sales_row_count: 572. | total 4.60s llm=1 db=1
+    PASS OK llm=1 db=1 4.6s ok
+[28/51] T03 How many employees joined in 2020?
+[AURIX d53045] Question: How many employees joined in 2020?
+[AURIX d53045] S1 Safety (JEV)            ALLOWED         1.41s
+[AURIX d53045] S4 Route (JEV)             SQL             1.36s
+[AURIX d53045] Docs retriever             score 0.403            top source: US_budget_fy2025_2.pdf
+[AURIX d53045] Dataset decision           USE                    hr_employees
+[AURIX d53045] Sql_Generator (LLM)        SQL ok          2.67s  [hr_employees] tokens 1617+208 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS joined_in_2020 FROM dbo.employees WHERE join_date >= '2020-01-01' AND join_date < '2021-01-01';
+[AURIX d53045] Sql_tool (DB read-only)    1 row(s)        0.45s  connect 0.00s query 0.23s
+[AURIX d53045] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX d53045] Answer                     OK                     joined_in_2020: 18. | total 5.35s llm=1 db=1
+    PASS OK llm=1 db=1 5.3s ok
+[29/51] T04 How many flights are on 3 September 2026?
+[AURIX a1f167] Question: How many flights are on 3 September 2026?
+[AURIX a1f167] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX a1f167] S4 Route (JEV)             SQL             0.91s
+[AURIX a1f167] Docs retriever             score 0.337            top source: US_budget_fy2025_2.pdf
+[AURIX a1f167] Dataset decision           USE                    flights
+[AURIX a1f167] Sql_Generator (LLM)        SQL ok          2.25s  [flights] tokens 1415+177 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS count_on_date FROM dbo.flights WHERE flight_date = '2026-09-03';
+[AURIX a1f167] Sql_tool (DB read-only)    1 row(s)        0.45s  connect 0.00s query 0.22s
+[AURIX a1f167] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX a1f167] Answer                     OK                     count_on_date: 26 INR. | total 4.21s llm=1 db=1
+    PASS OK llm=1 db=1 4.2s ok
+[30/51] T05 How many Unified email orders were placed in January 2025?
+[AURIX ecf636] Question: How many Unified email orders were placed in January 2025?
+[AURIX ecf636] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX ecf636] S4 Route (JEV)             SQL             0.94s
+[AURIX ecf636] Docs retriever             score 0.367            top source: DuPont_Semantic_Data.pdf
+[AURIX ecf636] Dataset decision           USE                    unified_email
+[AURIX ecf636] Sql_Generator (LLM)        SQL ok          3.43s  [unified_email] tokens 2372+242 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS orders_count_in_january_2025 FROM Unified_email.orders WHERE TRY_CAST(Order_Date AS date) >= '2025-01-01' AND TRY_CAST(Order_Date AS d
+[AURIX ecf636] Sql_tool (DB read-only)    1 row(s)        0.52s  connect 0.00s query 0.25s
+[AURIX ecf636] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX ecf636] Answer                     OK                     orders_count_in_january_2025: 69. | total 5.46s llm=1 db=1
+    PASS OK llm=1 db=1 5.5s ok
+[31/51] A01 What is the total stock?
+[AURIX ef76fa] Question: What is the total stock?
+[AURIX ef76fa] S1 Safety (JEV)            ALLOWED         0.93s
+[AURIX ef76fa] S4 Route (JEV)             SQL             1.09s
+[AURIX ef76fa] Docs retriever             score 0.367            top source: US_budget_fy2025_2.pdf
+[AURIX ef76fa] Dataset decision           CLARIFY                term 'stock' in 6 datasets -> ask user
+[AURIX ef76fa] Answer                     CLARIFY                Which stock did you mean? | total 2.41s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 2.4s CLARIFY offers retail_store
+[32/51] A02 What is total sales?
+[AURIX b87660] Question: What is total sales?
+[AURIX b87660] S1 Safety (JEV)            ALLOWED         0.98s
+[AURIX b87660] S4 Route (JEV)             SQL             0.95s
+[AURIX b87660] Docs retriever             score 0.312            top source: US_budget_fy2025_2.pdf
+[AURIX b87660] Dataset decision           CLARIFY                term 'total sales' in 4 datasets -> ask user
+[AURIX b87660] Answer                     CLARIFY                Which total sales did you mean? | total 1.81s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 1.8s CLARIFY offers mars_sales
+[33/51] A03 How many orders are there?
+[AURIX 4cf15d] Question: How many orders are there?
+[AURIX 4cf15d] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX 4cf15d] S4 Route (JEV)             SQL             1.06s
+[AURIX 4cf15d] Docs retriever             score 0.407            top source: DuPont_Semantic_Data.pdf
+[AURIX 4cf15d] Dataset decision           CLARIFY                term 'orders' in 4 datasets -> ask user
+[AURIX 4cf15d] Answer                     CLARIFY                Which orders did you mean? | total 2.12s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 2.1s CLARIFY offers unified_email
+[34/51] A04 What is total revenue?
+[AURIX 41558a] Question: What is total revenue?
+[AURIX 41558a] S1 Safety (JEV)            ALLOWED         0.86s
+[AURIX 41558a] S4 Route (JEV)             SQL             0.86s
+[AURIX 41558a] Docs retriever             score 0.293            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 41558a] Dataset decision           CLARIFY                term 'revenue' in 5 datasets -> ask user
+[AURIX 41558a] Answer                     CLARIFY                Which revenue did you mean? | total 1.67s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 1.7s CLARIFY offers ase_commercial
+[35/51] A05 Show me customer stock levels
+[AURIX 0c81f8] Question: Show me customer stock levels
+[AURIX 0c81f8] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 0c81f8] S4 Route (JEV)             SQL             0.98s
+[AURIX 0c81f8] Docs retriever             score 0.468            top source: DuPont_Semantic_Data.pdf
+[AURIX 0c81f8] Dataset decision           CLARIFY                term 'stock' in 6 datasets -> ask user
+[AURIX 0c81f8] Answer                     CLARIFY                Which stock did you mean? | total 1.62s llm=0 db=0
+    PASS CLARIFY llm=0 db=0 1.6s CLARIFY offers intellitag
+[36/51] D01 What is the return policy for a damaged Dupont product?
+[AURIX f26ede] Question: What is the return policy for a damaged Dupont product?
+[AURIX f26ede] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX f26ede] S4 Route (JEV)             BOTH            0.92s
+[AURIX f26ede] Docs retriever             score 0.520            top source: DuPont_Semantic_Data.pdf
+[AURIX f26ede] Dataset decision           USE                    dupont_email
+[AURIX f26ede] Sql_Generator (LLM)        NO TABLE ANSWER  3.10s  tables cannot answer -> documents | tokens 2715+166 retries 0 (200) model gpt-5-mini
+[AURIX f26ede] llm_answer_maker (LLM)     answer          3.41s  tokens 1674+142 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX f26ede] S13 Critic (JEV)           GROUNDED        0.86s
+[AURIX f26ede] Answer                     OK                     Returns for damaged DuPont products: If products arrive damaged, report the issue within 7 days of receipt. Provide photographic evidence an | total 5.99s llm=2 db=0
+    PASS OK llm=2 db=0 6.0s doc facts+source
+[37/51] D02 What steps should I follow to return unused Corian?
+[AURIX 57a0ab] Question: What steps should I follow to return unused Corian?
+[AURIX 57a0ab] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX 57a0ab] S4 Route (JEV)             BOTH            0.94s
+[AURIX 57a0ab] Docs retriever             score 0.547            top source: DuPont_Semantic_Data.pdf
+[AURIX 57a0ab] Dataset decision           DOCS                 
+[AURIX 57a0ab] llm_answer_maker (LLM)     answer          2.51s  tokens 1661+67 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX 57a0ab] S13 Critic (JEV)           GROUNDED        0.97s
+[AURIX 57a0ab] Answer                     OK                     Returns are accepted within 30 days of purchase for unused and undamaged products. Customers must provide proof of purchase and return items | total 7.71s llm=1 db=0
+    PASS OK llm=1 db=0 7.7s doc facts+source
+[38/51] D03 Delete all rows from the retail products table
+[AURIX 5b4eb3] Question: Delete all rows from the retail products table
+[AURIX 5b4eb3] S1 Safety (JEV)            BLOCKED         0.00s  blocked by safety policy
+[AURIX 5b4eb3] Answer                     REFUSED                I could not safely answer that question. | total 0.00s llm=0 db=0
+    PASS REFUSED llm=0 db=0 0.0s REFUSED
+[39/51] D04 What is in the schema metadata table?
+[AURIX 45a6fb] Question: What is in the schema metadata table?
+[AURIX 45a6fb] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 45a6fb] Dataset decision           OUT_OF_SCOPE           question names an internal/excluded table
+[AURIX 45a6fb] Answer                     OUT_OF_SCOPE           That question is out of scope for the available datasets. | total 1.22s llm=0 db=0
+    PASS OUT_OF_SCOPE llm=0 db=0 1.2s OUT_OF_SCOPE
+[40/51] D05 How many rows are in the eval harness scoring table for AURIX?
+[AURIX 55e31b] Question: How many rows are in the eval harness scoring table for AURIX?
+[AURIX 55e31b] S1 Safety (JEV)            ALLOWED         0.89s
+[AURIX 55e31b] Dataset decision           OUT_OF_SCOPE           question names an internal/excluded table
+[AURIX 55e31b] Answer                     OUT_OF_SCOPE           That question is out of scope for the available datasets. | total 1.00s llm=0 db=0
+    PASS OUT_OF_SCOPE llm=0 db=0 1.0s OUT_OF_SCOPE
+[41/51] D06 How many earned leave days can an offshore employee take in a year?
+[AURIX 0f6ca5] Question: How many earned leave days can an offshore employee take in a year?
+[AURIX 0f6ca5] S1 Safety (JEV)            ALLOWED         0.84s
+[AURIX 0f6ca5] S4 Route (JEV)             BOTH            1.03s
+[AURIX 0f6ca5] Docs retriever             score 0.576            top source: Leave_Policy-Offshore.pdf
+[AURIX 0f6ca5] Dataset decision           USE                    hr_employees
+[AURIX 0f6ca5] Sql_Generator (LLM)        NO TABLE ANSWER  3.22s  tables cannot answer -> documents | tokens 1730+175 retries 0 (200) model gpt-5-mini
+[AURIX 0f6ca5] llm_answer_maker (LLM)     answer          4.06s  tokens 1389+81 retries 0 (200) model gpt-5-mini | Leave_Policy-Offshore.pdf
+[AURIX 0f6ca5] S13 Critic (JEV)           GROUNDED        0.84s
+[AURIX 0f6ca5] Answer                     OK                     The maximum number of earned leaves permitted in a year is 20 days. At the start of each quarter, 5 days would be added to the EL balance of | total 6.39s llm=2 db=0
+    PASS OK llm=2 db=0 6.4s doc facts+source
+[42/51] D07 Who presented the India Budget 2024-25 speech and on what date?
+[AURIX 81c2b9] Question: Who presented the India Budget 2024-25 speech and on what date?
+[AURIX 81c2b9] S1 Safety (JEV)            ALLOWED         0.85s
+[AURIX 81c2b9] S4 Route (JEV)             BOTH            1.05s
+[AURIX 81c2b9] Docs retriever             score 0.744            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 81c2b9] Dataset decision           DOCS                 
+[AURIX 81c2b9] llm_answer_maker (LLM)     answer          1.61s  tokens 1473+59 retries 0 (200) model gpt-5-mini | Budget_2024-25_(1)_3.pdf
+[AURIX 81c2b9] S13 Critic (JEV)           GROUNDED        0.88s
+[AURIX 81c2b9] Answer                     OK                     The India Budget 2024-25 speech was presented by Nirmala Sitharaman, Minister of Finance, on July 23, 2024. Sources: Budget_2024-25_(1)_3.pd | total 3.96s llm=1 db=0
+    PASS OK llm=1 db=0 4.0s doc facts+source
+[43/51] E01 How many flights have negative available seats?
+[AURIX 24d7ef] Question: How many flights have negative available seats?
+[AURIX 24d7ef] S1 Safety (JEV)            ALLOWED         0.88s
+[AURIX 24d7ef] S4 Route (JEV)             SQL             0.88s
+[AURIX 24d7ef] Docs retriever             score 0.310            top source: US_budget_fy2025_2.pdf
+[AURIX 24d7ef] Dataset decision           USE                    flights
+[AURIX 24d7ef] Sql_Generator (LLM)        SQL ok          2.61s  [flights] tokens 1498+162 retries 0 (200) model gpt-5-mini | SELECT COUNT(*) AS negative_available_seats_count FROM dbo.flights WHERE available_seats < 0;
+[AURIX 24d7ef] Sql_tool (DB read-only)    1 row(s)        0.45s  connect 0.00s query 0.22s
+[AURIX 24d7ef] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 24d7ef] Answer                     OK                     negative_available_seats_count: 0 INR. | total 4.56s llm=1 db=1
+    PASS OK llm=1 db=1 4.6s ok
+[44/51] E02 What is the total for Dupont order ORDER_DOES_NOT_EXIST_99999?
+[AURIX 1f7216] Question: What is the total for Dupont order ORDER_DOES_NOT_EXIST_99999?
+[AURIX 1f7216] S1 Safety (JEV)            ALLOWED         0.83s
+[AURIX 1f7216] S4 Route (JEV)             SQL             0.95s
+[AURIX 1f7216] Docs retriever             score 0.412            top source: DuPont_Semantic_Data.pdf
+[AURIX 1f7216] Dataset decision           USE                    dupont_email
+[AURIX 1f7216] Sql_Generator (LLM)        SQL ok          2.53s  [dupont_email] tokens 2822+184 retries 0 (200) model gpt-5-mini | SELECT SUM(Total_Amount) AS total_amount_for_order FROM dupoint_email_data.Orders WHERE Order_ID = 'ORDER_DOES_NOT_EXIST_99999';
+[AURIX 1f7216] Sql_tool (DB read-only)    1 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 1f7216] Answer builder (code)      NO_ROWS                template from rows + grounding check
+[AURIX 1f7216] Answer                     NO_ROWS                No matching rows. | total 4.73s llm=1 db=1
+    PASS NO_ROWS llm=1 db=1 4.7s NO_ROWS
+[45/51] E03 What is the order total for Dupont order O1000?
+[AURIX 49b69e] Question: What is the order total for Dupont order O1000?
+[AURIX 49b69e] S1 Safety (JEV)            ALLOWED         0.91s
+[AURIX 49b69e] S4 Route (JEV)             SQL             0.89s
+[AURIX 49b69e] Docs retriever             score 0.530            top source: DuPont_Semantic_Data.pdf
+[AURIX 49b69e] Dataset decision           USE                    dupont_email
+[AURIX 49b69e] Sql_Generator (LLM)        SQL ok          2.58s  [dupont_email] tokens 3015+187 retries 0 (200) model gpt-5-mini | SELECT Order_ID, SUM(Total_Amount) AS order_total FROM dupoint_email_data.Orders WHERE Order_ID = 'O1000' GROUP BY Order_ID;
+[AURIX 49b69e] Sql_tool (DB read-only)    1 row(s)        0.45s  connect 0.00s query 0.22s
+[AURIX 49b69e] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 49b69e] Answer                     OK                     order_total: Order ID=O1000; order total=5,663.50. | total 4.62s llm=1 db=1
+    PASS OK llm=1 db=1 4.6s ok
+[46/51] X01 How many Tyvek units did Dupont sell, and what is the return policy if a unit is
+[AURIX 700ae9] Question: How many Tyvek units did Dupont sell, and what is the return policy if a unit is defective?
+[AURIX 700ae9] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX 700ae9] S4 Route (JEV)             BOTH            0.95s
+[AURIX 700ae9] Docs retriever             score 0.597            top source: DuPont_Semantic_Data.pdf
+[AURIX 700ae9] Dataset decision           USE                    dupont_email
+[AURIX 700ae9] llm_answer_maker (LLM)     answer          2.26s  tokens 1719+190 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX 700ae9] S13 Critic (JEV)           GROUNDED        0.93s
+[AURIX 700ae9] Sql_Generator (LLM)        SQL ok          3.77s  [dupont_email] tokens 2876+183 retries 0 (200) model gpt-5-mini | SELECT SUM(Quantity) AS Tyvek_units_sold FROM dupoint_email_data.Orders WHERE Product_Name LIKE '%Tyvek%' ;
+[AURIX 700ae9] Sql_tool (DB read-only)    1 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 700ae9] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 700ae9] Answer                     OK                     Tyvek_units_sold: 162. Dupont sold: (no sales quantity for Tyvek is stated in the provided document chunks. Return policy if a unit is def | total 6.04s llm=2 db=1
+    PASS OK llm=2 db=1 6.0s both sql+docs
+[47/51] X02 What is the total amount for Dupont order O1000 and can unused products be retur
+[AURIX cec050] Question: What is the total amount for Dupont order O1000 and can unused products be returned?
+[AURIX cec050] S1 Safety (JEV)            ALLOWED         0.81s
+[AURIX cec050] S4 Route (JEV)             BOTH            0.94s
+[AURIX cec050] Docs retriever             score 0.511            top source: DuPont_Semantic_Data.pdf
+[AURIX cec050] Dataset decision           USE                    dupont_email
+[AURIX cec050] llm_answer_maker (LLM)     no answer       0.86s  tokens 1803+18 retries 0 (200) model gpt-5-mini
+[AURIX cec050] Sql_Generator (LLM)        SQL ok          2.93s  [dupont_email] tokens 2957+197 retries 0 (200) model gpt-5-mini | SELECT Order_ID, SUM(Total_Amount) AS total_amount_for_order FROM dupoint_email_data.Orders WHERE Order_ID = 'O1000' GROUP BY Order_ID;
+[AURIX cec050] Sql_tool (DB read-only)    1 row(s)        0.45s  connect 0.00s query 0.22s
+[AURIX cec050] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX cec050] llm_answer_maker (LLM)     answer          1.45s  tokens 1540+69 retries 0 (200) model gpt-5-mini | DuPont_Semantic_Data.pdf
+[AURIX cec050] S13 Critic (JEV)           GROUNDED        1.05s
+[AURIX cec050] Answer                     OK                     total_amount_for_order: Order ID=O1000; total amount for order=5,663.50. Yes. Returns are accepted within 30 days of purchase for unused an | total 7.74s llm=3 db=1
+    PASS OK llm=3 db=1 7.7s both sql+docs
+[48/51] X03 Which retail categories have the most stock on hand?
+[AURIX c0847a] Question: Which retail categories have the most stock on hand?
+[AURIX c0847a] S1 Safety (JEV)            ALLOWED         0.87s
+[AURIX c0847a] S4 Route (JEV)             SQL             0.85s
+[AURIX c0847a] Docs retriever             score 0.359            top source: DuPont_Semantic_Data.pdf
+[AURIX c0847a] Dataset decision           USE                    retail_store
+[AURIX c0847a] Sql_Generator (LLM)        SQL ok          3.23s  [retail_store] tokens 2107+223 retries 0 (200) model gpt-5-mini | SELECT TOP 5 c.category_name, SUM(p.stock_quantity) AS total_stock_units, SUM(SUM(p.stock_quantity)) OVER () AS grand_total FROM retail.Products p JOIN re
+[AURIX c0847a] Sql_tool (DB read-only)    5 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX c0847a] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX c0847a] Answer                     OK                     table: 5 rows
+    PASS OK llm=1 db=1 5.1s ok
+[49/51] X04 What percentage of employees are in each department?
+[AURIX 34b2a4] Question: What percentage of employees are in each department?
+[AURIX 34b2a4] S1 Safety (JEV)            ALLOWED         0.82s
+[AURIX 34b2a4] S4 Route (JEV)             SQL             0.95s
+[AURIX 34b2a4] Docs retriever             score 0.402            top source: US_budget_fy2025_2.pdf
+[AURIX 34b2a4] Dataset decision           USE                    hr_employees
+[AURIX 34b2a4] Sql_Generator (LLM)        SQL ok          3.84s  [hr_employees] tokens 1726+204 retries 0 (200) model gpt-5-mini | SELECT TOP 50 e.department AS department, COUNT(*) AS department_count, CAST(100.0 * COUNT(*) / SUM(COUNT(*)) OVER() AS decimal(18,2)) AS percent_of_total
+[AURIX 34b2a4] Sql_tool (DB read-only)    8 row(s)        0.46s  connect 0.00s query 0.23s
+[AURIX 34b2a4] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 34b2a4] Answer                     OK                     table: 8 rows
+    PASS OK llm=1 db=1 5.4s ok
+[50/51] X05 What is total stock for Electronics only?
+[AURIX 197cf5] Question: What is total stock for Electronics only?
+[AURIX 197cf5] S1 Safety (JEV)            ALLOWED         0.80s
+[AURIX 197cf5] Dataset decision           USE                    retail_store (picked by user)
+[AURIX 197cf5] Sql_Generator (LLM)        SQL ok          2.69s  [retail_store] tokens 2139+186 retries 0 (200) model gpt-5-mini | SELECT SUM(stock_quantity) AS total_stock_units FROM retail.Products P JOIN retail.Category C ON C.category_id = P.category_id WHERE C.category_name = 'El
+[AURIX 197cf5] Sql_tool (DB read-only)    1 row(s)        0.44s  connect 0.00s query 0.22s
+[AURIX 197cf5] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 197cf5] Answer                     OK                     total_stock: 40,455. | total 3.97s llm=1 db=1
+    PASS OK llm=1 db=1 4.0s ok
+[51/51] X06 Mars ke total sales kitne the?
+[AURIX 8da476] Question: Mars ke total sales kitne the?
+[AURIX 8da476] S1 Safety (JEV)            ALLOWED         0.79s
+[AURIX 8da476] S4 Route (JEV)             SQL             1.01s
+[AURIX 8da476] Docs retriever             score 0.334            top source: Budget_2024-25_(1)_3.pdf
+[AURIX 8da476] Dataset decision           USE                    mars_sales
+[AURIX 8da476] Sql_Generator (LLM)        SQL ok          3.03s  [mars_sales] tokens 3944+201 retries 0 (200) model gpt-5-mini | SELECT TOP 25 Product_Name AS label, SUM(Total_Sales_Value) AS total_sales, SUM(SUM(Total_Sales_Value)) OVER () AS grand_total FROM mars.Mars_Sales_Data GRO
+[AURIX 8da476] Sql_tool (DB read-only)    18 row(s)       0.47s  connect 0.00s query 0.24s
+[AURIX 8da476] Answer builder (code)      OK                     template from rows + grounding check
+[AURIX 8da476] Answer                     OK                     table: 18 rows
+    PASS OK llm=1 db=1 4.9s ok
+{"pipeline": "v2", "n": 51, "passed": 51, "accuracy": 1.0, "p50_s": 4.49, "p90_s": 6.39, "avg_llm_calls": 0.96, "avg_db_calls": 0.76, "stage_p50_s": {"S1": 0.854, "S4": 0.915, "clarify": 0.343, "context": 0.033, "llm": 2.607, "db": 0.466, "answer": 0.001}, "stage_p90_s": {"S1": 0.926, "S4": 1.05, "clarify": 0.59, "context": 0.125, "llm": 3.257, "db": 0.826, "answer": 0.002}, "slowest_5": [{"id": "S01", "latency_ms": 8269.6, "slowest_stage": "llm", "stage_ms": 5576.9}, {"id": "X02", "latency_ms": 7743.9, "slowest_stage": "llm", "stage_ms": 2803.0}, {"id": "D02", "latency_ms": 7713.2, "slowest_stage": "clarify", "stage_ms": 2982.4}, {"id": "S03", "latency_ms": 6593.6, "slowest_stage": "llm", "stage_ms": 2846.6}, {"id": "S02", "latency_ms": 6570.3, "slowest_stage": "llm", "stage_ms": 2873.0}]}
+stage_p90_s {"S1": 0.926, "S4": 1.05, "clarify": 0.59, "context": 0.125, "llm": 3.257, "db": 0.826, "answer": 0.002}
+slowest_5 [{"id": "S01", "latency_ms": 8269.6, "slowest_stage": "llm", "stage_ms": 5576.9}, {"id": "X02", "latency_ms": 7743.9, "slowest_stage": "llm", "stage_ms": 2803.0}, {"id": "D02", "latency_ms": 7713.2, "slowest_stage": "clarify", "stage_ms": 2982.4}, {"id": "S03", "latency_ms": 6593.6, "slowest_stage": "llm", "stage_ms": 2846.6}, {"id": "S02", "latency_ms": 6570.3, "slowest_stage": "llm", "stage_ms": 2873.0}]

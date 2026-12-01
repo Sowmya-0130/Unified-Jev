@@ -105,6 +105,26 @@ def _clean_label(label: str, *, allow_unit: bool) -> str:
     return label
 
 
+def _currency_unit(
+    plan: dict[str, Any] | None, known_unit: str | None
+) -> str | None:
+    if not known_unit:
+        return None
+    plan = plan or {}
+    aggregate = " ".join(
+        str(plan.get(key) or "") for key in ("aggregate", "operation")
+    ).upper()
+    measure_label = " ".join(
+        str(plan.get(key) or "") for key in ("measure", "answer_label")
+    ).lower().replace("_", " ")
+    if not re.search(r"\b(SUM|AVG|AVERAGE|MIN|MAX)\b", aggregate):
+        return None
+    if re.search(r"\b(ratio|percent|percentage)\b", measure_label):
+        return None
+    unit = known_unit.strip().upper()
+    return unit if re.fullmatch(r"[A-Z]{3}", unit) else None
+
+
 def _drop_helpers(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in row.items() if not _HELPER_COLS.match(str(k) or "")}
 
@@ -117,17 +137,13 @@ def format_scalar(
 ) -> str:
     """Format as 'Label: value.' — no is/are grammar guessing."""
     plan = plan or {}
+    known_unit = _currency_unit(plan, known_unit)
     label = _clean_label(str(plan.get("answer_label") or ""), allow_unit=bool(known_unit))
     if not rows:
         return ""
     row = _drop_helpers(rows[0])
-    if not label and row:
-        label = _humanize(str(next(iter(row.keys()))))
     if not label:
         label = "Result"
-    if known_unit and known_unit.lower() not in label.lower():
-        # Unit only when catalog provides it; append once
-        pass
     if len(row) == 1:
         key, val = next(iter(row.items()))
         if val is None:
@@ -266,6 +282,8 @@ def format_deterministic(
     if not rows:
         return ""
     plan = plan or {}
+    known_unit = _currency_unit(plan, known_unit)
+    allow_unit = bool(allow_unit and known_unit)
     grand_total_key = next(
         (key for row in rows for key in row if _is_grand_total_column(key)),
         None,

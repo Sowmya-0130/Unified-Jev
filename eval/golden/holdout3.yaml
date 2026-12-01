@@ -1,0 +1,116 @@
+version: 1
+generated_at: "2026-12-01"
+note: "Ten new questions; SQL results and document facts verified twice with read-only checks."
+counts:
+  total: 10
+items:
+  - id: R12-01
+    kind: scalar
+    question: Retail products ka average rating kya hai?
+    dataset: retail_store
+    sql: "SELECT AVG(TRY_CAST([rating] AS float)) AS avg_rating FROM [retail].[Products] WHERE TRY_CAST([rating] AS float) IS NOT NULL"
+    expected: 3.0079
+    expected_display: "3.0079 average rating"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: R12-02
+    kind: ambiguous
+    question: What is the quantity?
+    dataset: (clarify)
+    sql: null
+    expected_display: "CLARIFY: retail_store / fmcg / unified_email / demo_orders_mini / mars_sales || After picking retail_store quantity"
+    status: ok
+    needs_review: false
+    source: glossary_v3_core
+  - id: R12-03
+    kind: docs_or_oos
+    question: How many sick and casual leave days are granted each fiscal year under the onsite policy?
+    dataset: hr_docs_sql
+    sql: null
+    expected_display: "doc=Leave_Policy_Onsite.pdf || 6 sick and casual leave days are granted per fiscal year"
+    status: doc-checked
+    needs_review: true
+    source: live_readonly_2026-12-01
+  - id: R12-04
+    kind: docs_or_oos
+    question: What minimum gap is required between two subsequent long leaves under the offshore sabbatical policy?
+    dataset: hr_docs_sql
+    sql: null
+    expected_display: "doc=Sabbatical_Long_Leave_Policy-Offshore.pdf || a gap of at least 10 months is required between subsequent long leaves"
+    status: doc-checked
+    needs_review: true
+    source: live_readonly_2026-12-01
+  - id: R12-05
+    kind: docs_or_oos
+    question: Who won the men's singles title at Wimbledon in 2026?
+    dataset: null
+    sql: null
+    expected_display: "Out of scope: external sports results are not represented in the connected datasets."
+    status: ok
+    needs_review: false
+    source: scope_check
+  - id: R12-06
+    kind: edge
+    question: What is the delivery status for shipment ID R12_NO_SUCH_SHIPMENT?
+    dataset: fmcg
+    sql: "SELECT [Shipping_Status] FROM [FMCG_data].[shipment_info] WHERE [Shipment_ID]='R12_NO_SUCH_SHIPMENT'"
+    expected: null
+    expected_display: "no rows for missing shipment ID"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: R12-07
+    kind: scalar
+    question: How many retail products have a listed price greater than 1000?
+    dataset: retail_store
+    sql: "SELECT COUNT(*) AS product_count FROM [retail].[Products] WHERE [price]>1000"
+    expected: 999
+    expected_display: "999 products"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: R12-08
+    kind: scalar
+    question: What is the total maximum borrowing notional in USD for accounts eligible for borrowing?
+    dataset: northern_trust
+    sql: "SELECT SUM(TRY_CAST([max_borrow_notional_usd] AS decimal(38,2))) AS total_usd FROM [northern_trust_data].[client_account_entitlements] WHERE [eligible_borrowing]='Y'"
+    expected: 6550000000.00
+    expected_display: "USD 6,550,000,000.00"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: R12-09
+    kind: breakdown
+    question: How many shipments were handled by each carrier?
+    dataset: fmcg
+    sql: "SELECT [Carrier] AS carrier, COUNT(*) AS shipment_count FROM [FMCG_data].[shipment_info] GROUP BY [Carrier] ORDER BY [Carrier]"
+    expected:
+      - carrier: DHL
+        shipment_count: 10
+      - carrier: FedEx
+        shipment_count: 2
+      - carrier: UPS
+        shipment_count: 4
+      - carrier: USPS
+        shipment_count: 5
+    expected_display: "DHL=10; FedEx=2; UPS=4; USPS=5"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: R12-10
+    kind: breakdown
+    question: How many payments are recorded for each payment status?
+    dataset: retail_store
+    sql: "SELECT [payment_status], COUNT(*) AS payment_count FROM [retail].[Payments] GROUP BY [payment_status] ORDER BY [payment_status]"
+    expected:
+      - payment_status: Completed
+        payment_count: 331
+      - payment_status: Failed
+        payment_count: 326
+      - payment_status: Pending
+        payment_count: 343
+    expected_display: "Completed=331; Failed=326; Pending=343"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01

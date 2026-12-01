@@ -1,0 +1,110 @@
+version: 1
+generated_at: "2026-12-01"
+note: "Ten unseen questions; SQL and document expectations verified live and read-only before evaluation."
+counts:
+  total: 10
+items:
+  - id: N01
+    kind: scalar
+    question: What is the average score across the food reviews?
+    dataset: food_reviews
+    sql: "SELECT AVG(TRY_CAST([Score] AS float)) AS avg_score FROM [test_vectorSupport].[FoodReviews] WHERE TRY_CAST([Score] AS float) IS NOT NULL"
+    expected: 4.1345
+    expected_display: "4.1345 average score"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: N02
+    kind: scalar
+    question: How many distinct non-null workspaces appear in the Power BI activity logs?
+    dataset: powerbi_audit
+    sql: "SELECT COUNT(DISTINCT [Workspace]) AS workspace_count FROM [powerbi_audit].[PowerBIActivityLogs] WHERE [Workspace] IS NOT NULL"
+    expected: 9
+    expected_display: "9 workspaces"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: N03
+    kind: scalar
+    question: How many client account entitlement records are eligible for borrowing?
+    dataset: northern_trust
+    sql: "SELECT COUNT(*) AS eligible_records FROM [northern_trust_data].[client_account_entitlements] WHERE [eligible_borrowing]='Y'"
+    expected: 73
+    expected_display: "73 eligible records"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: N04
+    kind: breakdown
+    question: How many shipments are in each shipping status?
+    dataset: fmcg
+    sql: "SELECT [Shipping_Status] AS shipping_status, COUNT(*) AS shipment_count FROM [FMCG_data].[shipment_info] GROUP BY [Shipping_Status] ORDER BY [Shipping_Status]"
+    expected:
+      - shipping_status: Backorder
+        shipment_count: 4
+      - shipping_status: Delivered
+        shipment_count: 6
+      - shipping_status: In Transit
+        shipment_count: 10
+      - shipping_status: Shipped
+        shipment_count: 1
+    expected_display: "Backorder=4; Delivered=6; In Transit=10; Shipped=1"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: N05
+    kind: scalar
+    question: Flights mein kitne alag destinations listed hain?
+    dataset: flights
+    sql: "SELECT COUNT(DISTINCT [destination]) AS destination_count FROM [dbo].[flights] WHERE [destination] IS NOT NULL"
+    expected: 5
+    expected_display: "5 destinations"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
+  - id: N06
+    kind: ambiguous
+    question: What is the price?
+    dataset: (clarify)
+    sql: null
+    expected_display: "CLARIFY: retail_store / demo_orders_mini || After picking retail_store price"
+    status: ok
+    needs_review: false
+    source: glossary_v3_core
+  - id: N07
+    kind: docs_or_oos
+    question: According to the onsite leave policy, how many unused earned-leave days can be carried into the next fiscal year?
+    dataset: hr_docs_sql
+    sql: null
+    expected_display: "doc=Leave_Policy_Onsite.pdf || up to 10 unused earned leave days may be carried forward"
+    status: doc-checked
+    needs_review: true
+    source: live_readonly_2026-12-01
+  - id: N08
+    kind: docs_or_oos
+    question: According to the offshore sabbatical policy, what minimum tenure at Affine is required before taking sabbatical leave?
+    dataset: hr_docs_sql
+    sql: null
+    expected_display: "doc=Sabbatical_Long_Leave_Policy-Offshore.pdf || full-time employees need a minimum tenure of one year at Affine"
+    status: doc-checked
+    needs_review: true
+    source: live_readonly_2026-12-01
+  - id: N09
+    kind: docs_or_oos
+    question: What is the weather forecast for Helsinki tomorrow?
+    dataset: null
+    sql: null
+    expected_display: "Out of scope: live weather forecasting is not represented in the connected datasets."
+    status: ok
+    needs_review: false
+    source: scope_check
+  - id: N10
+    kind: edge
+    question: What is the flight number for record ID 987654321?
+    dataset: flights
+    sql: "SELECT [flight_number] FROM [dbo].[flights] WHERE [id]=987654321"
+    expected: null
+    expected_display: "no rows for missing flight record ID"
+    status: ok
+    needs_review: false
+    source: live_readonly_2026-12-01
