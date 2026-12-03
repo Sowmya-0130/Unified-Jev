@@ -1,0 +1,42 @@
+# Human-editable overrides (currency/units). Merged over LLM meanings.
+# Unknown currency → golden answers must say NEEDS_REVIEW (do not guess).
+version: 1
+defaults:
+  glossary_cosine_threshold: 0.42
+
+datasets:
+  mars_sales:
+    currency: null  # Total_Sales_Value unit not documented in catalog
+    currency_note: "NEEDS_REVIEW — currency not in catalog"
+  retail_store:
+    currency: null
+    currency_note: "NEEDS_REVIEW — price/sales currency unknown"
+  unified_email:
+    currency: null
+    currency_note: "NEEDS_REVIEW — Total_Amount currency unknown"
+  dupont_email:
+    currency: null
+    currency_note: "NEEDS_REVIEW — Total_Amount currency unknown"
+  intellitag:
+    currency: null
+    currency_note: "NEEDS_REVIEW — Amount/Price currency unknown"
+  ase_commercial:
+    currency: INR
+  gcc_hackathon_extra:
+    currency: INR
+  di_operations:
+    currency: null
+    currency_note: "NEEDS_REVIEW"
+  hr_employees:
+    currency: null
+    currency_note: "NEEDS_REVIEW — salary currency unknown"
+  flights:
+    currency: INR  # price_inr column name
+  northern_trust:
+    currency: USD  # fees documented in USD/bps in column names
+  fmcg:
+    currency: null
+    currency_note: "NEEDS_REVIEW"
+  demo_orders_mini:
+    currency: null
+    currency_note: "NEEDS_REVIEW"

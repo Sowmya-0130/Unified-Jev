@@ -1,0 +1,4 @@
+# Human-verified few-shot examples for Sql_Generator (3 most similar per dataset are used).
+# The UI thumbs-up button appends verified answers here.
+# Never add golden/holdout/regression questions: that would make the evaluation non-blind.
+examples: []
